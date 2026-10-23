@@ -24,7 +24,9 @@ services:
       - proxy_default
 
   evolution-api:
-    image: evoapicloud/evolution-api:latest
+    # COMENTÁRIO: Evolution v2.3.7 + Baileys corrigido (pareamento via QR). Build em
+    # infrastructure/evolution-api, publicado pelo workflow evolution-api.yml. Ver spec 016.
+    image: ghcr.io/edilsonandrade/evolution-api:v2.3.7-baileys-crr
     container_name: evolution-api
     restart: always
     ports:
