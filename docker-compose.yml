@@ -9,6 +9,8 @@ services:
       ADM_USER: ${ADM_USER}
       ADM_PWD: ${ADM_PWD}
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET}
+      # Portal do cliente (EDI-131): chave server-only enviada ao backend como X-Admin-Key
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
     networks:
       - proxy_default
   

@@ -21,6 +21,9 @@ from app.api.v1.endpoints.global_notification_recipients import router as global
 from app.api.v1.endpoints.prompt_manager import router as prompt_manager_router
 from app.api.v1.endpoints.system_prompts import router as system_prompts_router
 from app.api.v1.endpoints.knowledge_base import router as knowledge_base_router
+from app.api.v1.endpoints.client_auth import router as client_auth_router
+from app.api.v1.endpoints.tenant_users import router as tenant_users_router
+from app.api.v1.endpoints.client_whatsapp_qr import router as client_whatsapp_qr_router
 from app.api.v1.endpoints.conversation_history import router as conversation_history_router
 from app.api.v1.endpoints.follow_up_queue import (
     global_router as follow_up_queue_global_router,
@@ -157,6 +160,18 @@ app.include_router(
 )
 app.include_router(
     knowledge_base_router,
+    prefix="/api/v1"
+)
+app.include_router(
+    client_auth_router,
+    prefix="/api/v1"
+)
+app.include_router(
+    tenant_users_router,
+    prefix="/api/v1"
+)
+app.include_router(
+    client_whatsapp_qr_router,
     prefix="/api/v1"
 )
 
