@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import httpx
+from typing import Protocol
 from infrastructure.connection import DB_URI, get_db_connection
 from modules.ia.agent_graph import get_compiled_graph
 from modules.ia.thread_session import resolve_active_thread_id
@@ -111,6 +112,41 @@ async def manter_digitando_continuo(instance_name: str, sender_phone: str, stop_
                 await asyncio.wait_for(stop_event.wait(), timeout=3.0)
             except asyncio.TimeoutError:
                 pass
+
+
+class ReplyChannel(Protocol):
+    """Canal por onde a resposta da IA volta ao cliente (EDI-133): responde sempre
+    pelo mesmo canal por onde a mensagem chegou (Evolution/QR ou Meta oficial)."""
+
+    async def keep_typing(self, sender_phone: str, stop_event: asyncio.Event) -> None:
+        ...
+
+    async def send_text(self, sender_phone: str, text: str) -> None:
+        ...
+
+
+class EvolutionReplyChannel:
+    def __init__(self, instance_name: str):
+        self.instance_name = instance_name
+
+    async def keep_typing(self, sender_phone: str, stop_event: asyncio.Event) -> None:
+        await manter_digitando_continuo(self.instance_name, sender_phone, stop_event)
+
+    async def send_text(self, sender_phone: str, text: str) -> None:
+        endpoint_send = f"{EVOLUTION_API_URL}/message/sendText/{self.instance_name}"
+        numero_limpo = sender_phone.split("@")[0].strip() if sender_phone else ""
+        payload_envio = {
+            "number": numero_limpo,
+            "text": text
+        }
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(endpoint_send, json=payload_envio, headers=headers_global)
+            if response.status_code in [200, 201]:
+                logger.info(f"[WhatsApp] Resposta enviada com sucesso para {sender_phone}")
+            else:
+                logger.error(f"[WhatsApp Error] Falha Evolution API ({response.status_code}): {response.text}")
+
+
 async def buscar_instancia_por_nome(instance_name: str) -> dict | None:
     """
     Busca o tenant_id e dados da instância com base no instance_name recebido do Webhook.
@@ -160,11 +196,14 @@ async def processar_mensagem_e_responder(
     tenant_id: str,
     sender_phone: str,
     user_message: str,
-    instance_name: str
+    instance_name: str,
+    reply_channel: ReplyChannel | None = None
 ):
     """
     Executa o pipeline do LangGraph e cancela a animação de digitando imediatamente após a resposta.
+    Sem `reply_channel`, responde pela instância Evolution (`instance_name`).
     """
+    reply_channel = reply_channel or EvolutionReplyChannel(instance_name)
     conversation_key = _get_conversation_key(tenant_id, sender_phone, instance_name)
     conversation_lock = _get_conversation_lock(conversation_key)
     resposta_final = ""
@@ -189,7 +228,7 @@ async def processar_mensagem_e_responder(
 
         # Inicia o loop do digitando em background
         typing_task = asyncio.create_task(
-            manter_digitando_continuo(instance_name, sender_phone, stop_typing_event)
+            reply_channel.keep_typing(sender_phone, stop_typing_event)
         )
 
         try:
@@ -267,20 +306,8 @@ async def processar_mensagem_e_responder(
 
         # COMENTÁRIO 4: Dispara uma ÚNICA mensagem para o WhatsApp enquanto a conversa ainda está travada.
         if resposta_final:
-            endpoint_send = f"{EVOLUTION_API_URL}/message/sendText/{instance_name}"
-            numero_limpo = sender_phone.split("@")[0].strip() if sender_phone else ""
-            payload_envio = {
-                "number": numero_limpo,
-                "text": resposta_final
-            }
-
             try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    response = await client.post(endpoint_send, json=payload_envio, headers=headers_global)
-                    if response.status_code in [200, 201]:
-                        logger.info(f"[WhatsApp] Resposta enviada com sucesso para {sender_phone}")
-                    else:
-                        logger.error(f"[WhatsApp Error] Falha Evolution API ({response.status_code}): {response.text}")
+                await reply_channel.send_text(sender_phone, resposta_final)
             except Exception as err_send:
                 logger.error(f"[WhatsApp Error] Falha ao enviar resposta para o WhatsApp: {str(err_send)}")
                 get_logger(tenant_id=tenant_id, tenant_name=tenant_id, agent="whatsapp_webhook").error(
