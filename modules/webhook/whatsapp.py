@@ -1,4 +1,5 @@
-from langchain_core.messages import HumanMessage
+from datetime import datetime
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 import psycopg
 import asyncio
 import logging
@@ -19,6 +20,20 @@ from modules.conversation_history.application.record_conversation_turn import Re
 from modules.conversation_history.infrastructure.postgres_conversation_message_repository import (
     PostgresConversationMessageRepository,
 )
+from modules.conversation_control.application.conversation_guard import (
+    ACTION_HOLD,
+    ACTION_REPLY,
+    Conversation,
+    ConversationGuardUseCase,
+)
+from modules.conversation_control.infrastructure.email_pause_notifier import EmailPauseNotifier
+from modules.conversation_control.infrastructure.postgres_conversation_settings_repository import (
+    PostgresConversationSettingsRepository,
+)
+from modules.conversation_control.infrastructure.postgres_paused_contact_repository import (
+    PostgresPausedContactRepository,
+)
+from modules.conversation_history.domain.conversation_message import ConversationMessage
 from dotenv import load_dotenv
 from modules.observability.interface.logger_factory import get_logger
 load_dotenv()  # Carrega variáveis de ambiente do arquivo .env
@@ -59,6 +74,17 @@ notify_usage_milestones_use_case = NotifyUsageMilestonesUseCase(
 # atendente) em conversation_messages, em paralelo ao checkpoint do LangGraph.
 record_conversation_turn_use_case = RecordConversationTurnUseCase(PostgresConversationMessageRepository())
 
+# EDI-134: pausa quando um humano responde pelo celular, anti-loop entre IAs,
+# opt-out e mensagens enviadas pelo número da empresa fora da IA.
+conversation_guard_use_case = ConversationGuardUseCase(
+    PostgresConversationSettingsRepository(),
+    PostgresPausedContactRepository(),
+    PostgresConversationMessageRepository(),
+    EmailPauseNotifier(),
+)
+# Retomadas agendadas (grace da pausa humana): referência forte até terminarem.
+_grace_tasks: set[asyncio.Task] = set()
+
 
 def _invoke_graph(estado_inicial, configuracao_requisicao):
     if graph_app is None:
@@ -73,6 +99,30 @@ def _invoke_graph(estado_inicial, configuracao_requisicao):
 
 def _get_conversation_key(tenant_id: str, sender_phone: str, instance_name: str) -> str:
     return f"{tenant_id}:{sender_phone or instance_name}"
+
+
+def _resolve_conversation(tenant_id: str, sender_phone: str, instance_name: str) -> Conversation:
+    # CRÍTICO: o PostgresSaver indexa o checkpoint SOMENTE pelo thread_id, sem
+    # considerar o tenant_id. Usar apenas o telefone como thread_id faz com que
+    # o mesmo número, se falar com tenants diferentes (ou em instâncias distintas),
+    # compartilhe o histórico persistido, vazando datas/agendamentos de outra
+    # conversa para dentro da conversa atual. Por isso sempre prefixamos com o tenant_id.
+    thread_id_sessao = sender_phone or instance_name or "default_session"
+    thread_id_base = f"{tenant_id}:{thread_id_sessao}"
+    # O numero de telefone e fixo pro cliente (nao muda como o localStorage do widget),
+    # entao sem essa expiracao por inatividade a mesma thread ficaria ativa para sempre.
+    return Conversation(
+        tenant_id=tenant_id,
+        phone=sender_phone,
+        base_thread_id=thread_id_base,
+        active_thread_id=resolve_active_thread_id(thread_id_base),
+    )
+
+
+def _to_graph_message(message: ConversationMessage) -> BaseMessage:
+    if message.role == "human":
+        return HumanMessage(content=message.content)
+    return AIMessage(content=message.content)
 
 
 def _get_conversation_lock(conversation_key: str) -> asyncio.Lock:
@@ -197,25 +247,66 @@ async def processar_mensagem_e_responder(
     sender_phone: str,
     user_message: str,
     instance_name: str,
-    reply_channel: ReplyChannel | None = None
+    reply_channel: ReplyChannel | None = None,
+    resume_after: datetime | None = None,
 ):
     """
     Executa o pipeline do LangGraph e cancela a animação de digitando imediatamente após a resposta.
     Sem `reply_channel`, responde pela instância Evolution (`instance_name`).
+    Com `resume_after` (EDI-134), não há mensagem nova: a IA reassume a conversa
+    respondendo as mensagens do lead retidas durante a pausa humana.
     """
     reply_channel = reply_channel or EvolutionReplyChannel(instance_name)
     conversation_key = _get_conversation_key(tenant_id, sender_phone, instance_name)
     conversation_lock = _get_conversation_lock(conversation_key)
     resposta_final = ""
 
-    # EDI-63: checa o limite mensal ANTES de qualquer coisa (nem o "digitando..."
-    # chega a aparecer) — uma mensagem bloqueada não gera nenhuma chamada de LLM
-    # nem resposta ao cliente final.
-    bloqueado_por_limite = await asyncio.to_thread(check_tenant_limit_use_case.execute, tenant_id, conversation_key)
-    if bloqueado_por_limite:
-        return
-
     async with conversation_lock:
+        conversation = await asyncio.to_thread(_resolve_conversation, tenant_id, sender_phone, instance_name)
+        thread_id_base = conversation.base_thread_id
+        thread_id_grafo = conversation.active_thread_id
+
+        # EDI-63: checa o limite mensal ANTES de qualquer LLM (nem o "digitando..."
+        # chega a aparecer) — uma mensagem bloqueada não gera nenhuma chamada de LLM
+        # nem resposta ao cliente final.
+        bloqueado_por_limite = await asyncio.to_thread(check_tenant_limit_use_case.execute, tenant_id, conversation_key)
+        if bloqueado_por_limite:
+            return
+
+        # EDI-134: opt-out, pausa humana e anti-loop decidem antes de qualquer LLM.
+        try:
+            if resume_after is None:
+                decision = await asyncio.to_thread(
+                    conversation_guard_use_case.on_lead_message, conversation, user_message
+                )
+                if decision.action == ACTION_HOLD:
+                    _agendar_retomada_apos_grace(
+                        tenant_id, sender_phone, instance_name, reply_channel,
+                        decision.received_at, decision.grace_minutes,
+                    )
+                    logger.info(f"[EDI-134] {sender_phone} em atendimento humano — IA aguardando (tenant {tenant_id})")
+                    return
+                if decision.action != ACTION_REPLY:
+                    logger.info(f"[EDI-134] IA não responde {sender_phone} ({decision.reason}, tenant {tenant_id})")
+                    return
+            elif not await asyncio.to_thread(
+                conversation_guard_use_case.should_resume_after_grace, conversation, resume_after
+            ):
+                return
+            pendentes = await asyncio.to_thread(conversation_guard_use_case.claim_pending_context, conversation)
+        except Exception as ex:
+            # Falha no controle nunca derruba o atendimento: segue respondendo como antes.
+            logger.error(f"[EDI-134] Falha no controle de conversa do tenant {tenant_id}: {ex}")
+            if resume_after is not None:
+                return
+            pendentes = []
+
+        if resume_after is not None:
+            mensagens_do_lead = [m for m in pendentes if m.role == "human"]
+            if not mensagens_do_lead:
+                return
+            user_message = mensagens_do_lead[-1].content
+
         now = asyncio.get_running_loop().time()
         last_finished_at = _conversation_last_finished_at.get(conversation_key)
         if last_finished_at is not None:
@@ -234,20 +325,14 @@ async def processar_mensagem_e_responder(
         try:
             logger.info(f"[WhatsApp] Processando mensagem do tenant {tenant_id} para {sender_phone}")
             
+            # EDI-134: o que foi dito fora da IA (humano no celular, disparos externos,
+            # mensagens retidas na pausa) entra no contexto antes da mensagem atual.
+            mensagens_novas = [_to_graph_message(m) for m in pendentes]
+            if resume_after is None:
+                mensagens_novas.append(HumanMessage(content=user_message))
             estado_inicial = {
-                "messages": [HumanMessage(content=user_message)]
+                "messages": mensagens_novas
             }
-
-            # CRÍTICO: o PostgresSaver indexa o checkpoint SOMENTE pelo thread_id, sem
-            # considerar o tenant_id. Usar apenas o telefone como thread_id faz com que
-            # o mesmo número, se falar com tenants diferentes (ou em instâncias distintas),
-            # compartilhe o histórico persistido, vazando datas/agendamentos de outra
-            # conversa para dentro da conversa atual. Por isso sempre prefixamos com o tenant_id.
-            thread_id_sessao = sender_phone or instance_name or "default_session"
-            thread_id_base = f"{tenant_id}:{thread_id_sessao}"
-            # O numero de telefone e fixo pro cliente (nao muda como o localStorage do widget),
-            # entao sem essa expiracao por inatividade a mesma thread ficaria ativa para sempre.
-            thread_id_grafo = resolve_active_thread_id(thread_id_base)
 
             configuracao_requisicao = {
                 "configurable": {
@@ -269,14 +354,18 @@ async def processar_mensagem_e_responder(
 
                 # EDI-53: registra o turno em conversation_messages (histórico
                 # consultável) — nunca lança, mesmo padrão de isolamento do EDI-60.
-                await asyncio.to_thread(
-                    record_conversation_turn_use_case.execute,
-                    tenant_id,
-                    thread_id_base,
-                    thread_id_grafo,
-                    user_message,
-                    resposta_final,
-                )
+                # Ao reassumir (EDI-134) as mensagens do lead já estão gravadas.
+                if resume_after is None:
+                    await asyncio.to_thread(
+                        record_conversation_turn_use_case.execute,
+                        tenant_id,
+                        thread_id_base,
+                        thread_id_grafo,
+                        user_message,
+                        resposta_final,
+                    )
+                else:
+                    await asyncio.to_thread(conversation_guard_use_case.record_ai_reply, conversation, resposta_final)
 
             # EDI-63: avisos de 50/80/100% do limite mensal — nunca lança nem
             # atrasa perceptivelmente a resposta.
@@ -319,3 +408,47 @@ async def processar_mensagem_e_responder(
                 )
 
         _conversation_last_finished_at[conversation_key] = asyncio.get_running_loop().time()
+
+
+def _agendar_retomada_apos_grace(
+    tenant_id: str,
+    sender_phone: str,
+    instance_name: str,
+    reply_channel: ReplyChannel,
+    received_at: datetime | None,
+    grace_minutes: int,
+) -> None:
+    """EDI-134: se o humano não responder o lead em `grace_minutes`, a IA reassume."""
+    if received_at is None:
+        return
+
+    async def _retomar() -> None:
+        await asyncio.sleep(grace_minutes * 60)
+        await processar_mensagem_e_responder(
+            tenant_id, sender_phone, "", instance_name, reply_channel, resume_after=received_at
+        )
+
+    task = asyncio.create_task(_retomar())
+    _grace_tasks.add(task)
+    task.add_done_callback(_grace_tasks.discard)
+
+
+async def registrar_mensagem_da_empresa(
+    tenant_id: str,
+    contact_phone: str,
+    text: str,
+    instance_name: str,
+    device_source: str | None = None,
+    origin: str | None = None,
+) -> None:
+    """EDI-134: mensagem enviada pelo número da empresa fora da IA (celular,
+    Redrive, app WhatsApp Business). Humano → pausa a IA no contato; externo →
+    vira contexto se o tenant ativou `save_external_messages`. Nunca responde."""
+    try:
+        conversation = await asyncio.to_thread(_resolve_conversation, tenant_id, contact_phone, instance_name)
+        classified = await asyncio.to_thread(
+            conversation_guard_use_case.on_business_message, conversation, text, device_source, origin
+        )
+        logger.info(f"[EDI-134] Mensagem da empresa para {contact_phone} classificada como {classified} (tenant {tenant_id})")
+    except Exception as ex:
+        logger.error(f"[EDI-134] Falha ao registrar mensagem da empresa (tenant {tenant_id}): {ex}")

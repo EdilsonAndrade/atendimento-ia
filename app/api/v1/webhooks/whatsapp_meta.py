@@ -1,6 +1,6 @@
 """Webhook da WhatsApp Cloud API (Meta) — EDI-133.
 
-Configurado no app Meta da InterasisAI (campo `messages`). Recebe as mensagens
+Configurado no app Meta da InterasisAI (campos `messages` e `smb_message_echoes`). Recebe as mensagens
 dos números oficiais de todos os tenants; o tenant é descoberto pelo
 `phone_number_id`. A resposta da IA volta pela Graph API (mesmo canal).
 """
@@ -12,9 +12,14 @@ import time
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 
-from modules.webhook.whatsapp import processar_mensagem_e_responder
+from modules.conversation_control.domain.message_origin import ORIGIN_HUMAN
+from modules.webhook.whatsapp import processar_mensagem_e_responder, registrar_mensagem_da_empresa
 from modules.whatsapp_official.application.official_connection import WhatsAppOfficialUseCase
-from modules.whatsapp_official.domain.webhook import extract_text_messages, is_valid_signature
+from modules.whatsapp_official.domain.webhook import (
+    extract_message_echoes,
+    extract_text_messages,
+    is_valid_signature,
+)
 from modules.whatsapp_official.infrastructure.fernet_token_cipher import (
     FernetTokenCipher,
     TokenCipherNotConfiguredError,
@@ -106,6 +111,22 @@ async def meta_webhook(request: Request, background_tasks: BackgroundTasks):
             ),
         )
         queued += 1
+
+    # EDI-134: resposta pelo app WhatsApp Business (coexistência) = humano assumiu.
+    for echo in extract_message_echoes(payload):
+        if _already_processed(echo.message_id):
+            continue
+        target = use_case.resolve_inbound(echo.phone_number_id)
+        if target is None:
+            continue
+        background_tasks.add_task(
+            registrar_mensagem_da_empresa,
+            tenant_id=target.tenant_id,
+            contact_phone=echo.contact_phone,
+            text=echo.text,
+            instance_name=f"meta:{target.phone_number_id}",
+            origin=ORIGIN_HUMAN,
+        )
 
     # Sempre 200 para eventos válidos (status de entrega, echoes etc.), senão a Meta reenvia.
     return {"status": "queued" if queued else "ignored", "queued": queued}

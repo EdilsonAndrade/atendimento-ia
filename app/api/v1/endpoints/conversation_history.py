@@ -39,6 +39,7 @@ def get_conversation_history(
         tenant_id=tenant_id,
         base_thread_id=base_thread_id,
         messages=[
-            {"role": m.role, "content": m.content, "created_at": m.created_at} for m in messages
+            {"role": m.role, "source": m.source, "content": m.content, "created_at": m.created_at}
+            for m in messages
         ],
     )

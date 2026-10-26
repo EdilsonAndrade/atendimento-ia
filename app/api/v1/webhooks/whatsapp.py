@@ -3,7 +3,11 @@
 from fastapi import APIRouter, BackgroundTasks, Request
 import logging
 import time
-from modules.webhook.whatsapp import processar_mensagem_e_responder, buscar_instancia_por_nome
+from modules.webhook.whatsapp import (
+    buscar_instancia_por_nome,
+    processar_mensagem_e_responder,
+    registrar_mensagem_da_empresa,
+)
 
 # COMENTÁRIO: Logger do módulo de Webhook
 logger = logging.getLogger("whatsapp_webhook")
@@ -37,16 +41,23 @@ async def evolution_webhook(request: Request, background_tasks: BackgroundTasks)
     data = payload.get("data", {})
     key = data.get("key", {})
     
-    # COMENTÁRIO 2: Trava de segurança para ignorar mensagens enviadas pela própria instância
-    if key.get("fromMe", False):
-        return {"status": "ignored_from_me"}
-
-    # COMENTÁRIO 3: Ignora mensagens enviadas em Grupos de WhatsApp
+    # COMENTÁRIO 2: Ignora mensagens enviadas em Grupos de WhatsApp e status
     sender_jid = key.get("remoteJid", "")
-    if sender_jid.endswith("@g.us"):
+    if sender_jid.endswith("@g.us") or sender_jid == "status@broadcast":
         return {"status": "ignored_group"}
 
-    # COMENTÁRIO 4: Extrai e limpa o número do remetente
+    # COMENTÁRIO 3: `fromMe` = enviada pelo número da empresa (IA, celular ou outro
+    # app como o Redrive). Não gera resposta; só registra/pausa (EDI-134).
+    from_me = key.get("fromMe", False)
+
+    # COMENTÁRIO 4: Extrai e limpa o número do remetente. Com JID `@lid`, prefere o
+    # número real (`remoteJidAlt`/`senderPn`) para a mesma conversa ter a mesma chave
+    # nas mensagens do lead e nas enviadas pelo celular.
+    if sender_jid.endswith("@lid"):
+        sender_jid = next(
+            (jid for jid in (key.get("remoteJidAlt"), key.get("senderPn")) if jid and jid.endswith("@s.whatsapp.net")),
+            sender_jid,
+        )
     sender_phone = sender_jid.split("@")[0] if sender_jid else ""
     
     # COMENTÁRIO 5: Extrai o texto da mensagem (suporta conversa simples e texto estendido)
@@ -57,7 +68,8 @@ async def evolution_webhook(request: Request, background_tasks: BackgroundTasks)
         ""
     )
 
-    if not user_message:
+    # Mídia enviada pelo celular (áudio, foto) também indica atendimento humano.
+    if not user_message and not from_me:
         return {"status": "no_text_content"}
 
     # COMENTÁRIO 6: DEDUPLICAÇÃO DE MENSAGENS (Executa apenas se houver mensagem de texto válida)
@@ -81,6 +93,17 @@ async def evolution_webhook(request: Request, background_tasks: BackgroundTasks)
     if not instance_info:
         logger.warning(f"[WhatsApp - API] Instância não cadastrada no banco: {instance_name}")
         return {"status": "instance_not_found"}
+
+    if from_me:
+        background_tasks.add_task(
+            registrar_mensagem_da_empresa,
+            tenant_id=instance_info["tenant_id"],
+            contact_phone=sender_phone,
+            text=user_message,
+            instance_name=instance_name,
+            device_source=data.get("source"),
+        )
+        return {"status": "from_me_registered"}
 
     # COMENTÁRIO 9: Envia o processamento e resposta do LangGraph para a fila em background do FastAPI
     background_tasks.add_task(

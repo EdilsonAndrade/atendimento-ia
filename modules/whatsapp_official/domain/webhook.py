@@ -1,8 +1,9 @@
 """Webhook da Meta (WhatsApp Cloud API, EDI-133) — Domain layer.
 
 Validação da assinatura e extração das mensagens de texto recebidas. Status de
-entrega, `smb_message_echoes` (mensagens enviadas pelo app/WhatsApp Web na
-coexistência) e mensagens não-texto são ignorados aqui.
+entrega e mensagens não-texto são ignorados aqui. `smb_message_echoes`
+(mensagens enviadas pelo app WhatsApp Business na coexistência) são extraídos
+à parte: indicam atendimento humano (EDI-134).
 """
 import hashlib
 import hmac
@@ -53,3 +54,42 @@ def extract_text_messages(payload: dict) -> list[InboundTextMessage]:
                     )
                 )
     return messages
+
+
+@dataclass(frozen=True)
+class BusinessEcho:
+    """Mensagem enviada pelo app WhatsApp Business do cliente (coexistência)."""
+
+    phone_number_id: str
+    contact_phone: str
+    text: str
+    message_id: str
+
+
+def extract_message_echoes(payload: dict) -> list[BusinessEcho]:
+    echoes: list[BusinessEcho] = []
+    if payload.get("object") != "whatsapp_business_account":
+        return echoes
+
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            if change.get("field") != "smb_message_echoes":
+                continue
+            value = change.get("value") or {}
+            phone_number_id = (value.get("metadata") or {}).get("phone_number_id")
+            if not phone_number_id:
+                continue
+            for echo in value.get("message_echoes") or []:
+                if not echo.get("to") or not echo.get("id"):
+                    continue
+                # Mídia também conta como resposta humana; só texto vira contexto.
+                text = (echo.get("text") or {}).get("body") if echo.get("type") == "text" else ""
+                echoes.append(
+                    BusinessEcho(
+                        phone_number_id=str(phone_number_id),
+                        contact_phone=str(echo["to"]),
+                        text=text or "",
+                        message_id=str(echo["id"]),
+                    )
+                )
+    return echoes

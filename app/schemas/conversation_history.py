@@ -5,6 +5,9 @@ from pydantic import BaseModel, Field
 
 class ConversationMessageItem(BaseModel):
     role: str = Field(..., description="'human' (cliente) ou 'ai' (atendente).")
+    source: str = Field(
+        "lead", description="Quem escreveu: 'lead', 'ai' (IA), 'human' (atendente pelo celular) ou 'external' (disparo/outro app)."
+    )
     content: str = Field(..., description="Texto da mensagem.")
     created_at: datetime = Field(..., description="Data/hora em que a mensagem foi registrada.")
 

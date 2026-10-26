@@ -26,6 +26,10 @@ from app.api.v1.endpoints.tenant_users import router as tenant_users_router
 from app.api.v1.endpoints.client_whatsapp_qr import router as client_whatsapp_qr_router
 from app.api.v1.endpoints.client_whatsapp_official import router as client_whatsapp_official_router
 from app.api.v1.webhooks.whatsapp_meta import router as whatsapp_meta_router
+from app.api.v1.endpoints.conversation_control import (
+    admin_router as conversation_control_admin_router,
+    client_router as conversation_control_client_router,
+)
 from app.api.v1.endpoints.conversation_history import router as conversation_history_router
 from app.api.v1.endpoints.follow_up_queue import (
     global_router as follow_up_queue_global_router,
@@ -184,6 +188,14 @@ app.include_router(
     whatsapp_meta_router,
     prefix="/api/v1",
     tags=["Webhooks WhatsApp"]
+)
+app.include_router(
+    conversation_control_admin_router,
+    prefix="/api/v1"
+)
+app.include_router(
+    conversation_control_client_router,
+    prefix="/api/v1"
 )
 
 
