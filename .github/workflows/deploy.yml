@@ -22,8 +22,12 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      # torch CPU-only (mesmo do Dockerfile): sem isso o sentence-transformers puxa
+      # a versão CUDA (triton + libs nvidia, vários GB) e o download falha à toa.
       - name: Instalar dependências
-        run: pip install -r requirements.txt
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
 
       - name: Rodar testes
         run: pytest tests/unit -v
