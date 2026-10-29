@@ -23,6 +23,7 @@ from app.api.v1.endpoints.system_prompts import router as system_prompts_router
 from app.api.v1.endpoints.knowledge_base import router as knowledge_base_router
 from app.api.v1.endpoints.client_auth import router as client_auth_router
 from app.api.v1.endpoints.tenant_users import router as tenant_users_router
+from app.api.v1.endpoints.portal_settings import router as portal_settings_router
 from app.api.v1.endpoints.client_whatsapp_qr import router as client_whatsapp_qr_router
 from app.api.v1.endpoints.client_whatsapp_official import router as client_whatsapp_official_router
 from app.api.v1.webhooks.whatsapp_meta import router as whatsapp_meta_router
@@ -174,6 +175,10 @@ app.include_router(
 )
 app.include_router(
     tenant_users_router,
+    prefix="/api/v1"
+)
+app.include_router(
+    portal_settings_router,
     prefix="/api/v1"
 )
 app.include_router(

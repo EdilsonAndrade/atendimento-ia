@@ -49,6 +49,7 @@ def _to_client_user(user: TenantUser) -> ClientUser:
         tenant_id=user.tenant_id,
         tenant_name=user.tenant_name,
         must_change_password=user.must_change_password,
+        whatsapp_qr_enabled=user.tenant_whatsapp_qr_enabled,
     )
 
 

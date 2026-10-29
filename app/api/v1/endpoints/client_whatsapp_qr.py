@@ -41,6 +41,15 @@ def _gateway_unavailable(principal: ClientPrincipal, exc: Exception, method: str
     )
 
 
+def get_qr_client(principal: ClientPrincipal = Depends(get_current_client)) -> ClientPrincipal:
+    """403 quando o admin não liberou o QR Code para o tenant (`tenants.portal_whatsapp_qr_enabled`)."""
+    if not principal.user.tenant_whatsapp_qr_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Conexão por QR Code não está disponível para este cliente."
+        )
+    return principal
+
+
 def _to_qr_response(result: QrCodeResult) -> WhatsAppQrCodeResponse:
     return WhatsAppQrCodeResponse(
         instance_name=result.instance_name, state=result.state, qrcode_base64=result.qrcode_base64
@@ -49,7 +58,7 @@ def _to_qr_response(result: QrCodeResult) -> WhatsAppQrCodeResponse:
 
 @router.get("/status", response_model=WhatsAppQrStatusResponse)
 def get_status(
-    principal: ClientPrincipal = Depends(get_current_client),
+    principal: ClientPrincipal = Depends(get_qr_client),
     use_case: WhatsAppQrUseCase = Depends(get_use_case),
 ):
     try:
@@ -66,7 +75,7 @@ def get_status(
 
 @router.post("/connect", response_model=WhatsAppQrCodeResponse)
 def connect(
-    principal: ClientPrincipal = Depends(get_current_client),
+    principal: ClientPrincipal = Depends(get_qr_client),
     use_case: WhatsAppQrUseCase = Depends(get_use_case),
 ):
     try:
@@ -77,7 +86,7 @@ def connect(
 
 @router.get("/qrcode", response_model=WhatsAppQrCodeResponse)
 def get_qrcode(
-    principal: ClientPrincipal = Depends(get_current_client),
+    principal: ClientPrincipal = Depends(get_qr_client),
     use_case: WhatsAppQrUseCase = Depends(get_use_case),
 ):
     """Polling do front (a cada 5s enquanto `state = connecting`)."""
@@ -89,7 +98,7 @@ def get_qrcode(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
-    principal: ClientPrincipal = Depends(get_current_client),
+    principal: ClientPrincipal = Depends(get_qr_client),
     use_case: WhatsAppQrUseCase = Depends(get_use_case),
 ):
     try:

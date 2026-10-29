@@ -21,6 +21,8 @@ class TenantUser:
     token_version: int = 0
     tenant_name: str | None = None
     created_at: datetime | None = None
+    # Flag do tenant (`tenants.portal_whatsapp_qr_enabled`): QR Code liberado no portal.
+    tenant_whatsapp_qr_enabled: bool = False
 
     def is_locked(self, now: datetime) -> bool:
         return self.locked_until is not None and self.locked_until > now

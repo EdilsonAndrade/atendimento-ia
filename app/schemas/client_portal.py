@@ -17,6 +17,8 @@ class ClientUser(BaseModel):
     tenant_id: str
     tenant_name: Optional[str] = None
     must_change_password: bool
+    # Conexão por QR Code (Evolution) liberada no portal para este tenant.
+    whatsapp_qr_enabled: bool = False
 
 
 class ClientLoginResponse(BaseModel):
@@ -69,6 +71,10 @@ class TemporaryPasswordResponse(BaseModel):
 
 
 WhatsAppQrState = Literal["not_created", "connecting", "open", "close"]
+
+
+class PortalSettings(BaseModel):
+    whatsapp_qr_enabled: bool = Field(description="Libera a conexão por QR Code (Evolution) no portal do tenant.")
 
 
 class WhatsAppQrStatusResponse(BaseModel):

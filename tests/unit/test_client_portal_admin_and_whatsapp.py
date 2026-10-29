@@ -193,3 +193,44 @@ def test_logout_sem_instancia_retorna_false():
     assert WhatsAppQrUseCase(_FakeInstances(), gateway).logout("clinica") is False
     assert WhatsAppQrUseCase(_FakeInstances({"clinica": "clinica"}), gateway).logout("clinica") is True
     assert ("logout", "clinica") in gateway.calls
+
+
+# --- QR Code liberado por tenant (tenants.portal_whatsapp_qr_enabled) ---
+
+
+def _principal(qr_enabled):
+    from modules.client_portal.application.auth import ClientPrincipal
+
+    user = TenantUser(
+        id="u1",
+        tenant_id="clinica",
+        name="Maria",
+        email="dono@clinica.com",
+        password_hash="x",
+        tenant_whatsapp_qr_enabled=qr_enabled,
+    )
+    return ClientPrincipal(user=user)
+
+
+def test_rotas_do_qr_recusam_tenant_sem_qr_liberado():
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints.client_whatsapp_qr import get_qr_client
+
+    with pytest.raises(HTTPException) as exc:
+        get_qr_client(_principal(qr_enabled=False))
+    assert exc.value.status_code == 403
+
+
+def test_rotas_do_qr_aceitam_tenant_com_qr_liberado():
+    from app.api.v1.endpoints.client_whatsapp_qr import get_qr_client
+
+    principal = _principal(qr_enabled=True)
+    assert get_qr_client(principal) is principal
+
+
+def test_me_informa_se_o_qr_esta_liberado():
+    from app.api.v1.endpoints.client_auth import _to_client_user
+
+    assert _to_client_user(_principal(qr_enabled=True).user).whatsapp_qr_enabled is True
+    assert _to_client_user(_principal(qr_enabled=False).user).whatsapp_qr_enabled is False

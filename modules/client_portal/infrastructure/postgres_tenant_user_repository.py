@@ -10,7 +10,7 @@ from modules.client_portal.domain.tenant_user import TenantUser
 _COLUMNS = """
     u.id::text, u.tenant_id, u.name, u.email, u.password_hash, u.is_active,
     u.must_change_password, u.failed_attempts, u.locked_until, u.last_login_at,
-    u.token_version, t.name, u.created_at
+    u.token_version, t.name, u.created_at, COALESCE(t.portal_whatsapp_qr_enabled, false)
 """
 _SELECT = f"SELECT {_COLUMNS} FROM tenant_users u LEFT JOIN tenants t ON t.id = u.tenant_id"
 
@@ -30,6 +30,7 @@ def _row_to_user(row) -> TenantUser:
         token_version=row[10],
         tenant_name=row[11],
         created_at=row[12],
+        tenant_whatsapp_qr_enabled=row[13],
     )
 
 
