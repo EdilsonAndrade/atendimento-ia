@@ -71,9 +71,12 @@ class GoogleCalendarService:
         description: str = "",
         tenant_id: str = "unknown",
         thread_id: str = "unknown",
+        private_properties: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
         Insere o agendamento no Google Calendar do cliente/tenant.
+        `private_properties` vai em `extendedProperties.private` (ex.: e-mail do
+        cliente final, usado depois para enviar o cancelamento do convite — spec 020).
         """
         start_iso = ensure_business_timezone(start_time)
         end_iso = ensure_business_timezone(end_time)
@@ -90,6 +93,10 @@ class GoogleCalendarService:
                 'timeZone': 'America/Sao_Paulo',
             },
         }
+        if private_properties:
+            event_body['extendedProperties'] = {
+                'private': {k: str(v) for k, v in private_properties.items() if v is not None}
+            }
 
         try:
             event = self.service.events().insert(
@@ -165,6 +172,37 @@ class GoogleCalendarService:
             })
 
         return result
+
+    def get_event(
+        self,
+        calendar_id: str,
+        event_id: str,
+        tenant_id: str = "unknown",
+        thread_id: str = "unknown",
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Busca um evento (início, fim, título e `extendedProperties.private`).
+        Retorna None em erro — usado só para enriquecer o cancelamento (spec 020).
+        """
+        try:
+            item = self.service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+        except Exception as e:
+            get_logger(tenant_id=tenant_id, tenant_name=tenant_id, agent="google_calendar_api").error(
+                message=f"Google Calendar API error on events.get: {e}",
+                method="modules.google_calendar.google_calendar_service.get_event",
+                line=175,
+                thread_id=thread_id,
+                extra={"calendar_id": calendar_id, "event_id": event_id, "error": str(e)},
+            )
+            return None
+
+        return {
+            "event_id": item.get("id"),
+            "summary": item.get("summary", ""),
+            "start": item.get("start", {}).get("dateTime") or item.get("start", {}).get("date"),
+            "end": item.get("end", {}).get("dateTime") or item.get("end", {}).get("date"),
+            "private": (item.get("extendedProperties") or {}).get("private") or {},
+        }
 
     def delete_event(
         self,

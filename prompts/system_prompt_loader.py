@@ -115,6 +115,21 @@ _FALLBACK_PAST_DATE_AWARENESS_RULE = (
     "user that date has already passed and ask for a future date before continuing.\n"
 )
 
+_FALLBACK_BOOKING_INVITE_RULE = (
+    "BOOKING INVITE RULE (CRITICAL): Before calling the booking tool, make sure you have the "
+    "customer's full name, phone number and e-mail address. If any of them is missing, ask for it "
+    "(ask only for what is missing — never ask again for data the customer already gave). Always "
+    "pass the customer's name in `cliente_nome` and e-mail in `cliente_email` when calling the "
+    "booking tool: the customer receives a calendar invite from InterasisAI at that e-mail and can "
+    "add the appointment to the calendar they use (Gmail, Outlook, Apple, etc.).\n"
+    "After a successful booking, tell the customer that a calendar invite was sent to their e-mail "
+    "(mention the address) ONLY if the tool result explicitly says the invite was sent. If the tool "
+    "result says no invite was sent, do NOT claim it was — confirm the booking and, when the tool "
+    "says the e-mail looks invalid, ask the customer to confirm the e-mail.\n"
+    "After a cancellation, if the tool result says a cancellation e-mail was sent, tell the customer "
+    "the event will be removed from their calendar.\n"
+)
+
 # Casa apenas placeholders simples do tipo {nome_da_chave} — mesma técnica de
 # `prompts/load_prompt.py`: um placeholder desconhecido (ex.: um exemplo JSON
 # colado pelo admin) fica intacto no texto em vez de estourar KeyError.
@@ -168,6 +183,12 @@ def carregar_chitchat_no_knowledge_rule() -> str:
 
 def carregar_booking_integrity_rule() -> str:
     return _carregar_com_fallback("booking_integrity_rule", _FALLBACK_BOOKING_INTEGRITY_RULE)
+
+
+def carregar_booking_invite_rule() -> str:
+    """Regra do convite de agenda por e-mail ao cliente final (spec 020,
+    migration 0017_booking_invite_rule)."""
+    return _carregar_com_fallback("booking_invite_rule", _FALLBACK_BOOKING_INVITE_RULE)
 
 
 def carregar_routing_agent_prompt(previous_turn_intent: str) -> str:

@@ -1,11 +1,15 @@
 # Agendamento de compromissos no Google Calendar
-from typing import Callable
+from typing import Callable, Optional
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from util.tool_error_handling import safe_tool_result
 from modules.observability.interface.logger_factory import get_logger
+from modules.booking_invite.application.booking_invite_service import (
+    BookingInviteService,
+    invite_result_text,
+)
 
 class CreateAppointmentInput(BaseModel):
     summary: str = Field(description="Nome do cliente e/ou tipo de atendimento")
@@ -15,8 +19,16 @@ class CreateAppointmentInput(BaseModel):
     start_time: str = Field(description="Data e hora de início no formato ISO 8601 (YYYY-MM-DDTHH:MM:SS-03:00). SEMPRE calcule a partir da tabela CALENDAR REFERENCE do prompt, nunca invente ou reutilize uma data de exemplo.")
     end_time: str = Field(description="Data e hora de término no formato ISO 8601 (YYYY-MM-DDTHH:MM:SS-03:00). SEMPRE calcule a partir da tabela CALENDAR REFERENCE do prompt, nunca invente ou reutilize uma data de exemplo.")
     description: str = Field(default="", description="Telefone do cliente, e-mail ou observações sobre o atendimento")
+    cliente_nome: Optional[str] = Field(default=None, description="Nome do cliente que está agendando")
+    cliente_email: Optional[str] = Field(default=None, description="E-mail do cliente; recebe o convite para adicionar o evento à agenda dele")
 
-def build_agendar_tool(tenant_id: str, tenant_service, calendar_service, thread_id: str = "unknown") -> Callable:
+def build_agendar_tool(
+    tenant_id: str,
+    tenant_service,
+    calendar_service,
+    thread_id: str = "unknown",
+    invite_service: Optional[BookingInviteService] = None,
+) -> Callable:
     """
     Fábrica que injeta os serviços e o tenant_id ativo na Tool de Agendamento.
     """
@@ -25,8 +37,15 @@ def build_agendar_tool(tenant_id: str, tenant_service, calendar_service, thread_
         fallback="Não foi possível concluir o agendamento no Google Calendar agora. Por favor, tente novamente em instantes.",
         tenant_id=tenant_id,
     )
-    def agendar_horario(summary: str, start_time: str, end_time: str, description: str = "") -> str:
-        """Utilize para criar um agendamento no Google Calendar após o cliente confirmar data e horário."""
+    def agendar_horario(
+        summary: str,
+        start_time: str,
+        end_time: str,
+        description: str = "",
+        cliente_nome: Optional[str] = None,
+        cliente_email: Optional[str] = None,
+    ) -> str:
+        """Utilize para criar um agendamento no Google Calendar após o cliente confirmar data e horário. Envie também o nome e o e-mail do cliente para ele receber o convite na agenda dele."""
 
         logger = get_logger(tenant_id=tenant_id, tenant_name=tenant_id, agent="agendamento_google_calendar")
 
@@ -96,6 +115,10 @@ def build_agendar_tool(tenant_id: str, tenant_service, calendar_service, thread_
             description=description,
             tenant_id=tenant_id,
             thread_id=thread_id,
+            private_properties={
+                "cliente_nome": cliente_nome,
+                "cliente_email": (cliente_email or "").strip() or None,
+            },
         )
 
         print(
@@ -110,9 +133,24 @@ def build_agendar_tool(tenant_id: str, tenant_service, calendar_service, thread_
             extra={"event_id": result.get("event_id"), "link": result.get("link")},
         )
 
+        # 4. Convite .ics para a agenda do cliente final (spec 020). Nunca lança.
+        invite = (invite_service or BookingInviteService()).send_invite(
+            uid_seed=str(result["event_id"]),
+            start=start_time,
+            end=end_time,
+            summary=summary,
+            attendee_email=cliente_email,
+            attendee_name=cliente_nome,
+            description=description,
+            business_name=(tenant or {}).get("name") or "",
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+        )
+
         return (
             f"Agendamento confirmado com sucesso no Google Calendar! "
-            f"ID do evento: {result['event_id']}. Link: {result.get('link')}"
+            f"ID do evento: {result['event_id']}. Link: {result.get('link')}."
+            f"{invite_result_text(invite)}"
         )
 
     return agendar_horario

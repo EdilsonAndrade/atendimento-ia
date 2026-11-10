@@ -1,15 +1,25 @@
-from typing import Callable
+from typing import Callable, Optional
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from util.tool_error_handling import safe_tool_result
 from modules.observability.interface.logger_factory import get_logger
+from modules.booking_invite.application.booking_invite_service import (
+    BookingInviteService,
+    invite_result_text,
+)
 
 class DeleteAppointmentInput(BaseModel):
     event_id: str = Field(description="O ID do evento no Google Calendar (obtido previamente via consultar_agenda)")
 
-def build_delete_tool(tenant_id: str, tenant_service, calendar_service, thread_id: str = "unknown") -> Callable:
+def build_delete_tool(
+    tenant_id: str,
+    tenant_service,
+    calendar_service,
+    thread_id: str = "unknown",
+    invite_service: Optional[BookingInviteService] = None,
+) -> Callable:
     """
     Fábrica da Tool para Deletar/Cancelar agendamentos.
     """
@@ -44,6 +54,17 @@ def build_delete_tool(tenant_id: str, tenant_service, calendar_service, thread_i
             )
             return "Erro: O tenant não possui um Google Calendar ID configurado."
 
+        # Lê o evento ANTES de apagar: o e-mail do cliente final fica em
+        # extendedProperties.private (spec 020) e é necessário para o CANCEL do convite.
+        evento = calendar_service.get_event(
+            calendar_id=google_calendar_id,
+            event_id=event_id,
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+        )
+        if not isinstance(evento, dict):
+            evento = None
+
         result = calendar_service.delete_event(
             calendar_id=google_calendar_id,
             event_id=event_id,
@@ -65,7 +86,22 @@ def build_delete_tool(tenant_id: str, tenant_service, calendar_service, thread_i
                 thread_id=thread_id,
                 extra={"event_id": event_id},
             )
-            return f"Agendamento (ID: {event_id}) foi cancelado com sucesso."
+            aviso_convite = ""
+            privado = (evento or {}).get("private") or {}
+            if isinstance(privado, dict) and privado.get("cliente_email"):
+                cancel = (invite_service or BookingInviteService()).send_cancellation(
+                    uid_seed=str(event_id),
+                    start=evento.get("start"),
+                    end=evento.get("end"),
+                    summary=evento.get("summary") or "Agendamento",
+                    attendee_email=privado.get("cliente_email"),
+                    attendee_name=privado.get("cliente_nome"),
+                    business_name=(tenant or {}).get("name") or "",
+                    tenant_id=tenant_id,
+                    thread_id=thread_id,
+                )
+                aviso_convite = invite_result_text(cancel, cancel=True)
+            return f"Agendamento (ID: {event_id}) foi cancelado com sucesso.{aviso_convite}"
         else:
             print(
                 f" -> [CALENDAR_CANCEL_FAIL] tenant_id={tenant_id} google_calendar_id={google_calendar_id!r} "

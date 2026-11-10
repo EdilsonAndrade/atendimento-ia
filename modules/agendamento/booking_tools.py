@@ -1,10 +1,23 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from langchain.tools import tool
 from pydantic import Field, BaseModel, ConfigDict
 import psycopg
 from infrastructure.connection import DB_URI
 from util.tool_error_handling import safe_tool_result
 from modules.observability.interface.logger_factory import get_logger
+from modules.booking_invite.application.booking_invite_service import (
+    BookingInviteService,
+    invite_result_text,
+)
+
+# O backend interno não guarda duração do serviço; o convite usa este bloco padrão.
+DURACAO_PADRAO_MINUTOS = 60
+
+
+def janela_agendamento(data_agendamento: str, horario: str) -> tuple[datetime, datetime]:
+    """Início/fim (naive, fuso de negócio) a partir de YYYY-MM-DD + HH:MM[:SS]."""
+    inicio = datetime.fromisoformat(f"{data_agendamento}T{str(horario)[:5]}")
+    return inicio, inicio + timedelta(minutes=DURACAO_PADRAO_MINUTOS)
 
 
 class BookingInput(BaseModel):
@@ -194,8 +207,21 @@ def confirmar_agendamento(
         }
     )
 
+    # 3. Convite .ics para a agenda do cliente final (spec 020). Nunca lança.
+    inicio, fim = janela_agendamento(data_agendamento, horario)
+    invite = BookingInviteService().send_invite(
+        uid_seed=f"agendamento-{agendamento_id}",
+        start=inicio,
+        end=fim,
+        summary=f"{servico} com {profissional}",
+        attendee_email=cliente_email,
+        attendee_name=cliente_nome,
+        tenant_id=tenant_id,
+        thread_id=thread_id,
+    )
+
     return (
         f"Agendamento confirmado com sucesso! ID da reserva: #{agendamento_id}. "
-        f"O serviço '{servico}' com {profissional} ficou marcado para {data_agendamento} às {horario}. "
-        f"Um convite foi enviado para o e-mail {cliente_email}."
+        f"O serviço '{servico}' com {profissional} ficou marcado para {data_agendamento} às {horario}."
+        f"{invite_result_text(invite)}"
     )

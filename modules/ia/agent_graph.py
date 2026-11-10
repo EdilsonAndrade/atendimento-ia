@@ -26,6 +26,7 @@ from prompts.system_prompt_loader import (
     carregar_groundedness_rule,
     carregar_chitchat_no_knowledge_rule,
     carregar_booking_integrity_rule,
+    carregar_booking_invite_rule,
     carregar_routing_agent_prompt,
 )
 from modules.agendamento.tools.google_calendario.agenda_tool import build_agendar_tool
@@ -507,6 +508,7 @@ def operational_node(state: AgentState, config: RunnableConfig):
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_groundedness_rule()}"
     if all_active_tools:
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_integrity_rule()}"
+        system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_invite_rule()}"
 
     # Injeta dados de contato já vistos na sessão para evitar perguntas repetidas.
     profile = extract_customer_profile(state["messages"])
