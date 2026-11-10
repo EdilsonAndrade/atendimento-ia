@@ -98,9 +98,11 @@ class BookingInviteService:
         log_method = "modules.booking_invite.application.booking_invite_service._send"
 
         if not attendee_email:
+            print(f" -> [BOOKING_INVITE_SKIP] tenant_id={tenant_id} method={method} motivo=cliente_sem_email")
             return InviteResult(sent=False, reason="cliente_sem_email")
         email = attendee_email.strip()
         if not is_valid_email(email):
+            print(f" -> [BOOKING_INVITE_SKIP] tenant_id={tenant_id} method={method} motivo=email_invalido")
             return InviteResult(sent=False, email=email, reason="email_invalido")
         if not self._sender.configured:
             print(f" -> [BOOKING_INVITE_SKIP] tenant_id={tenant_id} motivo=smtp_nao_configurado")

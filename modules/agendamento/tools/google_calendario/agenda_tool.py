@@ -51,7 +51,8 @@ def build_agendar_tool(
 
         print(
             f" -> [TOOL: agendar_horario] tenant_id={tenant_id} "
-            f"periodo={start_time} até {end_time}"
+            f"periodo={start_time} até {end_time} "
+            f"cliente_nome_informado={bool(cliente_nome)} cliente_email_informado={bool(cliente_email)}"
         )
         logger.info(
             message="Booking started",
