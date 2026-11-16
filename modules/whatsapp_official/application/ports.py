@@ -62,7 +62,15 @@ class MetaGraphGateway(Protocol):
     def send_text(self, phone_number_id: str, access_token: str, to: str, text: str) -> None:
         ...
 
-    def send_template(self, phone_number_id: str, access_token: str, to: str, name: str, language: str) -> None:
+    def send_template(
+        self,
+        phone_number_id: str,
+        access_token: str,
+        to: str,
+        name: str,
+        language: str,
+        body_params: list[str] | None = None,
+    ) -> None:
         ...
 
     def mark_read_with_typing(self, phone_number_id: str, access_token: str, message_id: str) -> None:

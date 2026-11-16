@@ -26,6 +26,7 @@ def build_delete_tool(
     invite_service: Optional[BookingInviteService] = None,
     customer_profile: Optional[dict] = None,
     base_thread_id: Optional[str] = None,
+    booking_lifecycle=None,
 ) -> Callable:
     """
     Fábrica da Tool para Deletar/Cancelar agendamentos.
@@ -117,6 +118,7 @@ def build_delete_tool(
                 thread_id=thread_id,
                 extra={"event_id": event_id},
             )
+            _atualizar_agendamento_local(booking_lifecycle, tenant_id, event_id)
             aviso_convite = ""
             privado = (evento or {}).get("private") or {}
             if isinstance(privado, dict) and privado.get("cliente_email"):
@@ -148,3 +150,13 @@ def build_delete_tool(
             return f"Erro ao tentar cancelar o agendamento: {result.get('message')}"
 
     return cancelar_evento_google
+
+
+def _atualizar_agendamento_local(booking_lifecycle, tenant_id: str, event_id: str) -> None:
+    """Marca o registro local como cancelado/remarcado (D1). Nunca lança."""
+    try:
+        if booking_lifecycle is None:  # sem registro local (ex.: testes, fluxos antigos)
+            return
+        booking_lifecycle.on_cancelled(tenant_id, str(event_id))
+    except Exception as exc:
+        print(f" -> [BOOKING_RECORD_FAIL] tenant_id={tenant_id} event_id={event_id!r} erro={exc}")

@@ -106,7 +106,21 @@ class MetaGraphApiGateway:
             },
         )
 
-    def send_template(self, phone_number_id: str, access_token: str, to: str, name: str, language: str) -> None:
+    def send_template(
+        self,
+        phone_number_id: str,
+        access_token: str,
+        to: str,
+        name: str,
+        language: str,
+        body_params: list[str] | None = None,
+    ) -> None:
+        template = {"name": name, "language": {"code": language}}
+        if body_params:
+            # Variáveis {{1}}, {{2}}... do corpo do template aprovado (D1: nome, data, hora).
+            template["components"] = [
+                {"type": "body", "parameters": [{"type": "text", "text": str(p)} for p in body_params]}
+            ]
         self._request(
             "POST",
             f"{phone_number_id}/messages",
@@ -115,7 +129,7 @@ class MetaGraphApiGateway:
                 "messaging_product": "whatsapp",
                 "to": to,
                 "type": "template",
-                "template": {"name": name, "language": {"code": language}},
+                "template": template,
             },
         )
 

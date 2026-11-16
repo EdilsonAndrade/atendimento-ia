@@ -28,11 +28,13 @@ from prompts.system_prompt_loader import (
     carregar_chitchat_no_knowledge_rule,
     carregar_booking_integrity_rule,
     carregar_booking_invite_rule,
+    carregar_presence_confirmation_rule,
     carregar_routing_agent_prompt,
 )
 from modules.agendamento.tools.google_calendario.agenda_tool import build_agendar_tool
 from modules.agendamento.tools.google_calendario.consulta_agenda_tool import build_consulta_tool
 from modules.agendamento.tools.google_calendario.delete_agenda_tool import build_delete_tool
+from modules.agendamento.tools.google_calendario.presenca_tool import build_presenca_tool
 from modules.google_calendar.google_calendar_service import GoogleCalendarService
 from modules.tenant.tenant_service import TenantService
 from util.ai_helpers import sanitize_for_openai_strict_format  # COMENTÁRIO: Importa a função de higienização de histórico
@@ -270,8 +272,14 @@ def get_tenant_tools(
     customer_profile: Optional[dict] = None,
     base_thread_id: Optional[str] = None,
 ):
-    return [
-        build_agendar_tool(tenant_id, tenant_service, calendar_service, thread_id, customer_profile=customer_profile),
+    # D1: registro local dos agendamentos (base da confirmação de presença).
+    booking_lifecycle = _booking_lifecycle()
+    tools = [
+        build_agendar_tool(
+            tenant_id, tenant_service, calendar_service, thread_id,
+            customer_profile=customer_profile, base_thread_id=base_thread_id,
+            booking_lifecycle=booking_lifecycle,
+        ),
         build_consulta_tool(
             tenant_id, tenant_service, calendar_service, thread_id,
             customer_profile=customer_profile, base_thread_id=base_thread_id,
@@ -279,8 +287,43 @@ def get_tenant_tools(
         build_delete_tool(
             tenant_id, tenant_service, calendar_service, thread_id,
             customer_profile=customer_profile, base_thread_id=base_thread_id,
+            booking_lifecycle=booking_lifecycle,
         ),
     ]
+    # D1: com a confirmação de presença ligada, o agente pode registrar o "sim" do cliente.
+    presence = _presence_settings(tenant_id)
+    if presence is not None and presence.enabled and booking_lifecycle is not None:
+        tools.append(
+            build_presenca_tool(
+                tenant_id, booking_lifecycle,
+                customer_profile=customer_profile, base_thread_id=base_thread_id,
+                timezone_name=presence.timezone,
+            )
+        )
+    return tools
+
+
+def _booking_lifecycle():
+    try:
+        from modules.presence_confirmation.composition import build_lifecycle_use_case
+
+        return build_lifecycle_use_case()
+    except Exception as e:
+        print(f" -> [BOOKING_LIFECYCLE_FAIL] erro={e}")
+        return None
+
+
+def _presence_settings(tenant_id: str):
+    """Configuração da confirmação de presença (D1). Falha de banco = desligada."""
+    try:
+        from modules.presence_confirmation.infrastructure.postgres_presence_settings_repository import (
+            PostgresPresenceSettingsRepository,
+        )
+
+        return PostgresPresenceSettingsRepository().get(tenant_id)
+    except Exception as e:
+        print(f" -> [PRESENCE_SETTINGS_FAIL] tenant_id={tenant_id} erro={e}")
+        return None
 
 def get_active_tools(
     tenant_id: str,
@@ -592,6 +635,8 @@ def operational_node(state: AgentState, config: RunnableConfig):
     if all_active_tools:
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_integrity_rule()}"
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_invite_rule()}"
+    if any(getattr(t, "name", "") == "confirmar_presenca" for t in all_active_tools):
+        system_prompt_str = f"{system_prompt_str}\n\n{carregar_presence_confirmation_rule()}"
 
     # Injeta dados de contato já vistos na sessão para evitar perguntas repetidas.
     profile = extract_customer_profile(state["messages"])

@@ -34,6 +34,7 @@ from modules.conversation_control.infrastructure.postgres_paused_contact_reposit
     PostgresPausedContactRepository,
 )
 from modules.conversation_history.domain.conversation_message import ConversationMessage
+from modules.presence_confirmation.application.graph_context import pending_to_graph_messages
 from dotenv import load_dotenv
 from modules.observability.interface.logger_factory import get_logger
 load_dotenv()  # Carrega variáveis de ambiente do arquivo .env
@@ -117,6 +118,12 @@ def _to_graph_message(message: ConversationMessage) -> BaseMessage:
     if message.role == "human":
         return HumanMessage(content=message.content)
     return AIMessage(content=message.content)
+
+
+def _to_graph_messages(messages: list[ConversationMessage]) -> list[BaseMessage]:
+    """Mensagens retidas viram contexto do grafo; o pedido de confirmação de presença
+    (D1) leva junto a marca de roteamento OPERATIONAL — ver graph_context.py."""
+    return pending_to_graph_messages(messages)
 
 
 def _get_conversation_lock(conversation_key: str) -> asyncio.Lock:
@@ -321,7 +328,7 @@ async def processar_mensagem_e_responder(
             
             # EDI-134: o que foi dito fora da IA (humano no celular, disparos externos,
             # mensagens retidas na pausa) entra no contexto antes da mensagem atual.
-            mensagens_novas = [_to_graph_message(m) for m in pendentes]
+            mensagens_novas = _to_graph_messages(pendentes)
             if resume_after is None:
                 mensagens_novas.append(HumanMessage(content=user_message))
             estado_inicial = {
