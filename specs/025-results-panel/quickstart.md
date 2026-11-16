@@ -29,7 +29,7 @@ TENANT=1234
 |---|---|---|---|
 | GET | `/api/v1/client/results` | `?start=AAAA-MM-DD&end=AAAA-MM-DD` (opcionais) | `ResultsResponse` (abaixo) |
 | GET | `/api/v1/client/results/settings` | — | `{"average_ticket": "150.00" \| null}` |
-| PUT | `/api/v1/client/results/settings` | `{"average_ticket": 150}` (`null` ou `0` apaga) | igual ao GET |
+| PATCH | `/api/v1/client/results/settings` | `{"average_ticket": 150}` (`null` ou `0` apaga) | igual ao GET |
 
 O navegador chama pelo proxy do front: `/api/portal/client/results` e `/api/portal/client/results/settings`.
 Erros: 401 sem sessão, 403 com senha temporária, 422 com período inválido (fim antes do início,

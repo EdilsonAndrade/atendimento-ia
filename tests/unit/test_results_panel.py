@@ -144,10 +144,10 @@ def test_portal_so_ve_o_proprio_tenant(monkeypatch):
     assert body["horarios_recuperados"]["valor"] is None and body["ticket_medio"] is None
     assert body["periodo"] == {"start": "2026-11-01", "end": "2026-11-16", "timezone": "America/Sao_Paulo"}
 
-    assert c.put("/api/v1/client/results/settings", json={"average_ticket": 100}).json() == {"average_ticket": "100.00"}
+    assert c.patch("/api/v1/client/results/settings", json={"average_ticket": 100}).json() == {"average_ticket": "100.00"}
     assert repo.tickets == {"t1": Decimal("100.00")}
     assert c.get("/api/v1/client/results").json()["horarios_recuperados"]["valor"] == "400.00"
-    assert c.put("/api/v1/client/results/settings", json={"average_ticket": -5}).status_code == 422
+    assert c.patch("/api/v1/client/results/settings", json={"average_ticket": -5}).status_code == 422
     assert c.get("/api/v1/client/results", params={"start": "2026-11-10", "end": "2026-11-01"}).status_code == 422
 
 

@@ -145,7 +145,7 @@ def get_client_results_settings(principal: ClientPrincipal = Depends(get_current
     return ResultsSettingsBody(average_ticket=repo.get_average_ticket(principal.tenant_id))
 
 
-@client_router.put("/settings", response_model=ResultsSettingsBody, summary="Cadastra ou apaga o ticket médio")
+@client_router.patch("/settings", response_model=ResultsSettingsBody, summary="Cadastra ou apaga o ticket médio")
 def update_client_results_settings(payload: ResultsSettingsBody,
                                    principal: ClientPrincipal = Depends(get_current_client),
                                    repo: PostgresResultsRepository = Depends(get_repository)):
