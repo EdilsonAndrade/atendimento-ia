@@ -97,6 +97,12 @@ async def _loop(interval: float) -> None:
             await asyncio.to_thread(run_recovery_cycle_once)  # D3: recuperação de quem não agendou
         except Exception as exc:
             logger.error(f"[D3] Falha no ciclo de recuperação: {exc}")
+        try:
+            from modules.return_reminder.composition import run_return_cycle_once
+
+            await asyncio.to_thread(run_return_cycle_once)  # D4: lembrete de retorno
+        except Exception as exc:
+            logger.error(f"[D4] Falha no ciclo do lembrete de retorno: {exc}")
         await asyncio.sleep(interval)
 
 

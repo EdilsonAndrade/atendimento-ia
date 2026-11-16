@@ -17,6 +17,6 @@ def pending_to_graph_messages(messages) -> list[BaseMessage]:
             result.append(HumanMessage(content=message.content))
             continue
         result.append(AIMessage(content=message.content))
-        if message.source in ("presence", "recovery"):
+        if message.source in ("presence", "recovery", "retorno"):
             result.append(AIMessage(content=PRESENCE_ROUTING_MARK))
     return result

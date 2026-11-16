@@ -172,6 +172,13 @@ _FALLBACK_PRESENCE_TEXTS = {
     ),
 }
 
+# D4 (lembrete de retorno): cópia do que a migration 0021_return_reminder grava.
+_FALLBACK_RETURN_TEXTS = {
+    'return_reminder_whatsapp': 'Olá, {nome}! Já está na hora de voltar {empresa_trecho}para {servico}. Quer que eu veja os horários disponíveis para você? É só responder aqui.',
+    'return_reminder_email_subject': 'Hora de voltar: {servico}',
+    'return_reminder_email_body': 'Olá, {nome}!\n\nJá está na hora de voltar {empresa_trecho}para {servico}.\n\nPara escolher um horário, é só falar com a gente: {link_agendar}\n',
+}
+
 # D3 (recuperação de quem não agendou): cópia do que a migration 0020_lead_recovery grava.
 _FALLBACK_RECOVERY_TEXTS = {
     'recovery_first_fallback': 'Oi, {nome}! Vi que você conversou com a gente e não chegou a marcar um horário. Quer que eu veja as opções para você? É só responder aqui.',
@@ -276,7 +283,9 @@ def carregar_past_date_awareness_rule(data_hoje_iso: str) -> str:
 def carregar_presence_text(prompt_key: str) -> str:
     """Textos da confirmação de presença (D1, migration 0018_presence_confirm) e da
     fila de espera (D2, migration 0019_waitlist)."""
-    fallbacks = {**_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_WAITLIST_TEXTS, **_FALLBACK_RECOVERY_TEXTS}
+    fallbacks = {
+        **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_WAITLIST_TEXTS, **_FALLBACK_RECOVERY_TEXTS, **_FALLBACK_RETURN_TEXTS,
+    }
     if prompt_key not in fallbacks:
         raise KeyError(prompt_key)
     return _carregar_com_fallback(prompt_key, fallbacks[prompt_key])
