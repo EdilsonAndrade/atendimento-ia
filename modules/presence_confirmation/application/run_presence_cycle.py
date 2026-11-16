@@ -64,6 +64,7 @@ class CycleStats:
     email: int = 0
     no_channel: int = 0
     expired: int = 0
+    retry_later: int = 0
     skipped_claim: int = 0
     errors: int = 0
     details: list[str] = field(default_factory=list)
@@ -132,9 +133,12 @@ class RunPresenceCycleUseCase:
         self._deliver(booking, settings, retry=(action == ACTION_SECOND_REQUEST), stats=stats)
 
     def _deliver(self, booking: BookingRecord, settings: PresenceSettings, retry: bool, stats: CycleStats) -> None:
+        """Só esgota (canal `none`) quando não há canal nenhum. Falha transitória de
+        envio (SMTP, rede, Evolution fora do ar) devolve o claim e tenta no próximo ciclo."""
         values = booking_values(booking, settings, self._tenants.business_name(booking.tenant_id))
         phone = normalize_whatsapp_phone(booking.cliente_telefone)
         reasons: list[str] = []
+        transient = False
 
         if phone and self._opt_out.is_opted_out(booking.tenant_id, phone):
             self._give_up(booking, stats, f"opt-out do contato {phone}")
@@ -151,6 +155,7 @@ class RunPresenceCycleUseCase:
                 stats.whatsapp += 1
                 return
             reasons.append(f"whatsapp: {result.reason}")
+            transient = transient or result.transient
 
         if booking.cliente_email and self._link_secret:
             nonce = booking.link_nonce or secrets.token_urlsafe(16)
@@ -165,11 +170,21 @@ class RunPresenceCycleUseCase:
                 stats.email += 1
                 return
             reasons.append("email: falha no envio")
+            transient = True
         elif booking.cliente_email:
             reasons.append("email: PRESENCE_LINK_SECRET não configurado")
         else:
             reasons.append("sem e-mail")
 
+        if transient:
+            claimed_sent = booking.confirmation_requests_sent + 1
+            self._bookings.release_claim(booking.id, claimed_sent, booking.last_request_at)
+            stats.retry_later += 1
+            stats.details.append(f"{booking.id}: tenta no próximo ciclo ({'; '.join(reasons)})")
+            logger.warning(
+                f"[D1] Falha transitória no pedido de confirmação (agendamento {booking.id}): {'; '.join(reasons)}"
+            )
+            return
         self._give_up(booking, stats, "; ".join(reasons))
 
     def _give_up(self, booking: BookingRecord, stats: CycleStats, reason: str) -> None:

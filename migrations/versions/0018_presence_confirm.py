@@ -116,6 +116,7 @@ def upgrade() -> None:
             rescheduled_from_event_id character varying(255) NULL,
             rescheduled_to_event_id character varying(255) NULL,
             status_changed_at timestamptz NULL,
+            status_thread_id character varying(255) NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now(),
             UNIQUE (tenant_id, google_event_id)

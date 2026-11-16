@@ -16,7 +16,7 @@ _COLUMNS = (
     "id, tenant_id, google_event_id, start_at, end_at, summary, cliente_nome, cliente_telefone, "
     "cliente_email, channel, base_thread_id, active_thread_id, status, confirmation_requests_sent, "
     "last_request_at, last_request_channel, link_nonce, rescheduled_from_event_id, "
-    "rescheduled_to_event_id, status_changed_at, created_at"
+    "rescheduled_to_event_id, status_changed_at, status_thread_id, created_at"
 )
 
 
@@ -135,6 +135,7 @@ class PostgresBookingRepository:
         clear_link_nonce: bool = False,
         expected_link_nonce: str | None = None,
         rescheduled_to_event_id: str | None = None,
+        thread_id: str | None = None,
     ) -> bool:
         conditions = ["id = %s", "status = ANY(%s)"]
         params: list = [booking_id, list(from_statuses)]
@@ -148,10 +149,11 @@ class PostgresBookingRepository:
                     UPDATE booking_records
                     SET status = %s, status_changed_at = %s, updated_at = now(),
                         link_nonce = CASE WHEN %s THEN NULL ELSE link_nonce END,
-                        rescheduled_to_event_id = COALESCE(%s, rescheduled_to_event_id)
+                        rescheduled_to_event_id = COALESCE(%s, rescheduled_to_event_id),
+                        status_thread_id = %s
                     WHERE {' AND '.join(conditions)}
                     """,
-                    (to_status, now, clear_link_nonce, rescheduled_to_event_id, *params),
+                    (to_status, now, clear_link_nonce, rescheduled_to_event_id, thread_id, *params),
                 )
                 return cur.rowcount == 1
 
@@ -165,3 +167,17 @@ class PostgresBookingRepository:
                     """,
                     (event_id, booking_id),
                 )
+
+    def release_claim(self, booking_id: int, claimed_sent: int, previous_last_request_at: datetime | None) -> bool:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE booking_records
+                    SET confirmation_requests_sent = confirmation_requests_sent - 1,
+                        last_request_at = %s, updated_at = now()
+                    WHERE id = %s AND status = %s AND confirmation_requests_sent = %s
+                    """,
+                    (previous_last_request_at, booking_id, STATUS_AGENDADO, claimed_sent),
+                )
+                return cur.rowcount == 1

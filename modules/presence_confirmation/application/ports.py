@@ -46,11 +46,18 @@ class BookingRepository(Protocol):
         clear_link_nonce: bool = False,
         expected_link_nonce: str | None = None,
         rescheduled_to_event_id: str | None = None,
+        thread_id: str | None = None,
     ) -> bool:
-        """Troca de status condicional (compare-and-set). False se outro processo já mudou."""
+        """Troca de status condicional (compare-and-set). False se outro processo já mudou.
+        `thread_id` = conversa onde a mudança aconteceu (gravado em `status_thread_id`)."""
         ...
 
     def set_rescheduled_from(self, booking_id: int, event_id: str) -> None:
+        ...
+
+    def release_claim(self, booking_id: int, claimed_sent: int, previous_last_request_at: datetime | None) -> bool:
+        """Desfaz o claim depois de uma falha transitória de envio (o próximo ciclo tenta
+        de novo). Compare-and-set: só volta se o contador ainda for `claimed_sent`."""
         ...
 
 
@@ -70,6 +77,9 @@ class PresenceSettingsRepository(Protocol):
 class SendResult:
     sent: bool
     reason: str | None = None
+    # True = falha de envio (rede, 5xx, Evolution fora do ar): vale tentar de novo.
+    # False = não há canal (tenant sem WhatsApp, Meta fora da janela sem template).
+    transient: bool = False
 
 
 class WhatsAppPresenceSender(Protocol):
@@ -82,7 +92,8 @@ class WhatsAppPresenceSender(Protocol):
 
 class EmailSender(Protocol):
     def send(self, to: list[str], subject: str, body: str) -> bool:
-        """True se o e-mail foi entregue ao servidor SMTP. Nunca lança."""
+        """True se o e-mail foi entregue ao servidor SMTP. Nunca lança.
+        False por falha de envio é tratado como transitório (tenta no próximo ciclo)."""
         ...
 
 

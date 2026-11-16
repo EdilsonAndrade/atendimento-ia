@@ -101,9 +101,11 @@ UPDATE booking_records SET cliente_telefone = NULL, confirmation_requests_sent =
 WHERE id = <id>;
 ```
 
-Rodar o ciclo → e-mail com 3 links. Esperado:
-- **Confirmo**: página "Presença confirmada"; `status = confirmado`. Clicar de novo: "Link já utilizado".
-- **Cancelar** (em outro agendamento): some do Google; `status = cancelado`.
+Rodar o ciclo → e-mail com 3 links. Abrir um link (GET) só mostra o horário e um botão:
+nada muda até a pessoa clicar (filtros de e-mail que abrem links sozinhos não confirmam nem cancelam).
+- **Confirmo** → abrir o link várias vezes não muda o status; clicar em "Confirmar presença":
+  página "Presença confirmada", `status = confirmado`. Clicar de novo: "Link já utilizado".
+- **Cancelar** (em outro agendamento) → clicar em "Cancelar agendamento": some do Google; `status = cancelado`.
 - **Remarcar**: redireciona para `site_chat_url`; o link continua valendo.
 - Token alterado: "Link inválido". Depois do horário: "Link expirado".
 
@@ -113,6 +115,8 @@ Rodar o ciclo → e-mail com 3 links. Esperado:
 - Contato que mandou "parar" no WhatsApp (opt-out): `last_request_channel = none`.
 - Agendamento criado com menos antecedência que `lead_hours`.
 - Sem WhatsApp e sem e-mail: `last_request_channel = none`, não tenta de novo e não vira `nao_confirmou`.
+- Falha temporária de envio (SMTP fora, Evolution fora do ar): não esgota; o ciclo seguinte tenta de novo
+  (`retry_later` na resposta do run-cycle).
 
 ## 8. Testes automatizados
 

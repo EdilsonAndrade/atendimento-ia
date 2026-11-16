@@ -185,4 +185,4 @@ class WhatsAppPresenceSenderAdapter:
                 except Exception:
                     pass
             logger.error(f"[D1] Falha no envio via {label} para {base_thread_id}: {exc}")
-            return SendResult(False, f"{label}: {exc}")
+            return SendResult(False, f"{label}: {exc}", transient=True)

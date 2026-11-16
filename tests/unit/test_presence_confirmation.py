@@ -132,8 +132,17 @@ class FakeBookingRepository:
             if exhausted:
                 r.confirmation_requests_sent = max(r.confirmation_requests_sent, MAX_REQUESTS)
 
+    def release_claim(self, booking_id, claimed_sent, previous_last_request_at):
+        with self._lock:
+            r = self.rows[booking_id]
+            if r.status != STATUS_AGENDADO or r.confirmation_requests_sent != claimed_sent:
+                return False
+            r.confirmation_requests_sent -= 1
+            r.last_request_at = previous_last_request_at
+            return True
+
     def change_status(self, booking_id, from_statuses, to_status, now, clear_link_nonce=False,
-                      expected_link_nonce=None, rescheduled_to_event_id=None):
+                      expected_link_nonce=None, rescheduled_to_event_id=None, thread_id=None):
         with self._lock:
             r = self.rows[booking_id]
             if r.status not in from_statuses:
@@ -142,6 +151,7 @@ class FakeBookingRepository:
                 return False
             r.status = to_status
             r.status_changed_at = now
+            r.status_thread_id = thread_id
             if clear_link_nonce:
                 r.link_nonce = None
             if rescheduled_to_event_id:
@@ -484,10 +494,10 @@ def test_cancelar_e_criar_outro_vira_remarcado():
     uc = BookingLifecycleUseCase(repo, now=lambda: clock["now"])
     old = uc.on_created(booking(created_at=None))
     clock["now"] = sp(2026, 11, 19, 15, 20)
-    assert uc.on_cancelled("t1", "evt-1") == STATUS_CANCELADO
+    assert uc.on_cancelled("t1", "evt-1", "t1:5519999990001#resposta") == STATUS_CANCELADO
     new = uc.on_created(booking(google_event_id="evt-2", start_at=sp(2026, 11, 21, 10),
                                 end_at=sp(2026, 11, 21, 11), created_at=None,
-                                active_thread_id="t1:5519999990001#outra"))
+                                active_thread_id="t1:5519999990001#resposta"))
     assert repo.rows[old.id].status == STATUS_REMARCADO
     assert repo.rows[old.id].rescheduled_to_event_id == "evt-2"
     assert repo.rows[new.id].rescheduled_from_event_id == "evt-1"
@@ -498,6 +508,7 @@ def test_criar_outro_e_depois_cancelar_o_antigo_vira_remarcado():
     repo = FakeBookingRepository(now=lambda: clock["now"])
     uc = BookingLifecycleUseCase(repo, now=lambda: clock["now"])
     old = uc.on_created(booking(created_at=None))
+    repo.rows[old.id].last_request_at = sp(2026, 11, 19, 15)  # recebeu o pedido de confirmação
     clock["now"] = sp(2026, 11, 19, 15, 10)
     new = uc.on_created(booking(google_event_id="evt-2", start_at=sp(2026, 11, 21, 10),
                                 end_at=sp(2026, 11, 21, 11), created_at=None))
@@ -572,7 +583,7 @@ def test_cancelar_evento_atualiza_registro_local():
     tool = build_delete_tool("t1", _tenant_service(), cs, "th", invite_service=MagicMock(),
                              customer_profile={"email": "ana@example.com"}, booking_lifecycle=lifecycle)
     tool.invoke({"event_id": "evt-9"})
-    lifecycle.on_cancelled.assert_called_once_with("t1", "evt-9")
+    lifecycle.on_cancelled.assert_called_once_with("t1", "evt-9", "th")
 
 
 def test_tool_confirmar_presenca():
@@ -714,3 +725,98 @@ def test_resposta_ao_pedido_herda_intencao_operacional():
     assert [type(m) for m in msgs] == [AIMessage, AIMessage, AIMessage, HumanMessage]
     assert msgs[1].content == PRESENCE_ROUTING_MARK == "Routing decision: OPERATIONAL"
     assert msgs[2].content == "mensagem do atendente"
+
+
+
+# ------------------------------------------------- ajustes da revisão da D1
+def test_dois_servicos_legitimos_cancelar_um_nao_vira_remarcado():
+    """Cliente marcou dois serviços em conversas diferentes e cancela o mais antigo:
+    sem pedido de confirmação antes e sem ser na mesma conversa → cancelado."""
+    clock = {"now": sp(2026, 11, 19, 10)}
+    repo = FakeBookingRepository(now=lambda: clock["now"])
+    uc = BookingLifecycleUseCase(repo, now=lambda: clock["now"])
+    old = uc.on_created(booking(created_at=None, active_thread_id="t1:5519999990001#a"))
+    clock["now"] = sp(2026, 11, 19, 10, 30)
+    uc.on_created(booking(google_event_id="evt-2", summary="Barba", created_at=None, active_thread_id="t1:5519999990001#b"))
+    clock["now"] = sp(2026, 11, 19, 11)
+    assert uc.on_cancelled("t1", "evt-1", "t1:5519999990001#c") == STATUS_CANCELADO
+    assert repo.rows[old.id].rescheduled_to_event_id is None
+    # e criar um terceiro depois, em outra conversa, também não liga ao cancelado
+    clock["now"] = sp(2026, 11, 19, 11, 30)
+    third = uc.on_created(booking(google_event_id="evt-3", created_at=None, active_thread_id="t1:5519999990001#d"))
+    assert repo.rows[old.id].status == STATUS_CANCELADO
+    assert repo.rows[third.id].rescheduled_from_event_id is None
+
+
+def test_criar_e_cancelar_na_mesma_conversa_vira_remarcado():
+    clock = {"now": sp(2026, 11, 16, 10)}
+    repo = FakeBookingRepository(now=lambda: clock["now"])
+    uc = BookingLifecycleUseCase(repo, now=lambda: clock["now"])
+    old = uc.on_created(booking(created_at=None, active_thread_id="t1:5519999990001#a"))
+    clock["now"] = sp(2026, 11, 18, 9)
+    new = uc.on_created(booking(google_event_id="evt-2", created_at=None, active_thread_id="t1:5519999990001#b"))
+    clock["now"] = sp(2026, 11, 18, 9, 5)
+    assert uc.on_cancelled("t1", "evt-1", "t1:5519999990001#b") == STATUS_REMARCADO
+    assert repo.rows[new.id].rescheduled_from_event_id == "evt-1"
+
+
+def test_get_do_link_nao_muda_nada_e_post_aplica_uma_vez():
+    now = sp(2026, 11, 19, 16)
+    repo, b = _link_setup(now)
+    canceller = MagicMock(cancel=MagicMock(return_value=True))
+    uc = BookingLifecycleUseCase(repo, FakeSettings(), canceller, now=lambda: now)
+    confirm = build_token(SECRET, b.id, "confirmar", b.start_at, "nonce-1")
+    cancel = build_token(SECRET, b.id, "cancelar", b.start_at, "nonce-1")
+    for _ in range(3):  # filtro de e-mail abrindo os links várias vezes
+        assert uc.apply_link(SECRET, confirm, apply=False).result == "preview_confirm"
+        assert uc.apply_link(SECRET, cancel, apply=False).result == "preview_cancel"
+    canceller.cancel.assert_not_called()
+    assert repo.rows[b.id].status == STATUS_AGENDADO and repo.rows[b.id].link_nonce == "nonce-1"
+    assert uc.apply_link(SECRET, confirm, apply=True).result == "confirmed"
+    assert uc.apply_link(SECRET, confirm, apply=True).result == "already"
+    assert uc.apply_link(SECRET, cancel, apply=False).result == "already"
+
+
+def test_falha_transitoria_de_smtp_tenta_de_novo_no_proximo_ciclo():
+    repo = FakeBookingRepository()
+    repo.add(booking(cliente_telefone=None, channel="site"))
+    email = FakeEmail(ok=False)
+    now = sp(2026, 11, 19, 15, 5)
+    stats = make_cycle(repo, now, email=email).execute()
+    r = repo.rows[1]
+    assert stats.retry_later == 1 and stats.no_channel == 0
+    assert r.confirmation_requests_sent == 0 and r.last_request_channel is None
+    email.ok = True
+    make_cycle(repo, sp(2026, 11, 19, 15, 15), email=email).execute()
+    assert len(email.sent) == 2
+    assert repo.rows[1].last_request_channel == REQUEST_CHANNEL_EMAIL
+    assert repo.rows[1].confirmation_requests_sent == 1
+
+
+def test_falha_transitoria_na_segunda_tentativa_preserva_o_horario_do_primeiro_pedido():
+    repo = FakeBookingRepository()
+    first = sp(2026, 11, 19, 15)
+    repo.add(booking(cliente_email=None, confirmation_requests_sent=1, last_request_at=first,
+                     last_request_channel=REQUEST_CHANNEL_WHATSAPP))
+    wa = FakeWhatsApp(SendResult(False, "evolution: 502", transient=True))
+    make_cycle(repo, sp(2026, 11, 19, 19, 5), whatsapp=wa).execute()
+    r = repo.rows[1]
+    assert r.confirmation_requests_sent == 1 and r.last_request_at == first
+    assert r.last_request_channel == REQUEST_CHANNEL_WHATSAPP
+
+
+def test_sem_canal_estrutural_ainda_esgota():
+    repo = FakeBookingRepository()
+    repo.add(booking(cliente_email=None))
+    wa = FakeWhatsApp(SendResult(False, "tenant sem WhatsApp conectado"))
+    stats = make_cycle(repo, sp(2026, 11, 19, 15, 5), whatsapp=wa).execute()
+    assert stats.no_channel == 1 and repo.rows[1].last_request_channel == REQUEST_CHANNEL_NONE
+
+
+def test_falha_de_envio_no_whatsapp_e_transitoria():
+    gateway = MagicMock()
+    gateway.send_text.side_effect = RuntimeError("Graph API 500")
+    ctx = FakeContext(last_inbound=datetime(2026, 11, 19, 10, tzinfo=timezone.utc))
+    result = _sender(ctx, official=(gateway, "pn-1", "tok")).send(booking(), "5519999990001", "Olá", [], ON)
+    assert result.transient
+    assert not _sender(FakeContext()).send(booking(), "5519999990001", "Olá", [], ON).transient

@@ -72,6 +72,7 @@ class BookingRecord:
     rescheduled_from_event_id: str | None = None
     rescheduled_to_event_id: str | None = None
     status_changed_at: datetime | None = None
+    status_thread_id: str | None = None
     created_at: datetime | None = None
     id: int | None = None
 

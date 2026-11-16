@@ -4,9 +4,10 @@
   uma falha aqui não pode desfazer um agendamento que já foi feito no Google.
 - Remarcação: cancelar um agendamento e criar outro para o MESMO cliente (e-mail ou
   telefone) em até `RESCHEDULE_WINDOW`, em qualquer ordem, marca o antigo como
-  `remarcado` e liga os dois (`rescheduled_to_event_id` / `rescheduled_from_event_id`).
-  Quando o antigo recebeu pedido de confirmação, o vínculo é por cliente — a resposta
-  ao pedido costuma vir numa conversa diferente da que criou o agendamento.
+  `remarcado` e liga os dois (`rescheduled_to_event_id` / `rescheduled_from_event_id`),
+  mas só quando há sinal de remarcação, não de dois agendamentos independentes:
+  * o antigo recebeu pedido de confirmação e o novo veio depois desse pedido; ou
+  * o cancelamento e a criação aconteceram na mesma conversa.
 - `confirm_for_client`: tool `confirmar_presenca` (resposta pelo WhatsApp).
 - `apply_link`: links do e-mail (confirmar / remarcar / cancelar).
 """
@@ -81,6 +82,10 @@ class BookingLifecycleUseCase:
                     and old.status_changed_at is not None
                     and old.status_changed_at >= now - RESCHEDULE_WINDOW
                     and not old.rescheduled_to_event_id
+                    and (
+                        old.last_request_at is not None
+                        or (saved.active_thread_id and old.status_thread_id == saved.active_thread_id)
+                    )
                 ):
                     if self._bookings.change_status(
                         old.id, (STATUS_CANCELADO,), STATUS_REMARCADO, now,
@@ -94,8 +99,9 @@ class BookingLifecycleUseCase:
             logger.error(f"[D1] Falha ao registrar agendamento {record.google_event_id} (tenant {record.tenant_id}): {exc}")
             return None
 
-    def on_cancelled(self, tenant_id: str, google_event_id: str) -> str | None:
-        """Devolve o status final (cancelado | remarcado) ou None se não há registro local."""
+    def on_cancelled(self, tenant_id: str, google_event_id: str, thread_id: str | None = None) -> str | None:
+        """Devolve o status final (cancelado | remarcado) ou None se não há registro local.
+        `thread_id` = conversa em que o cancelamento aconteceu."""
         try:
             booking = self._bookings.get_by_event(tenant_id, google_event_id)
             if booking is None:
@@ -108,14 +114,21 @@ class BookingLifecycleUseCase:
                     and new.created_at >= now - RESCHEDULE_WINDOW
                     and not new.rescheduled_from_event_id
                     and (booking.created_at is None or new.created_at > booking.created_at)
+                    and (
+                        (booking.last_request_at is not None and new.created_at >= booking.last_request_at)
+                        or (thread_id and new.active_thread_id == thread_id)
+                    )
                 ):
                     if self._bookings.change_status(
                         booking.id, _ACTIVE, STATUS_REMARCADO, now,
                         clear_link_nonce=True, rescheduled_to_event_id=new.google_event_id,
+                        thread_id=thread_id,
                     ):
                         self._bookings.set_rescheduled_from(new.id, booking.google_event_id)
                         return STATUS_REMARCADO
-            if self._bookings.change_status(booking.id, _ACTIVE, STATUS_CANCELADO, now, clear_link_nonce=True):
+            if self._bookings.change_status(
+                booking.id, _ACTIVE, STATUS_CANCELADO, now, clear_link_nonce=True, thread_id=thread_id
+            ):
                 return STATUS_CANCELADO
             return booking.status
         except Exception as exc:
@@ -156,7 +169,10 @@ class BookingLifecycleUseCase:
             return target
         return None
 
-    def apply_link(self, secret: str, token: str) -> LinkOutcome:
+    def apply_link(self, secret: str, token: str, apply: bool = True) -> LinkOutcome:
+        """`apply=False` (GET do link) só valida e devolve `preview_confirm`/`preview_cancel`:
+        filtros de e-mail (Safe Links, antivírus) abrem os links sozinhos, então nada muda
+        de estado no GET. A ação acontece no POST do botão da página (`apply=True`)."""
         now = self._now()
         try:
             claims = parse_token(secret, token, now)
@@ -177,6 +193,11 @@ class BookingLifecycleUseCase:
         if claims.action == ACTION_RESCHEDULE:
             return LinkOutcome("reschedule", booking, redirect_url=self._site_url(booking.tenant_id))
 
+        if not apply:
+            if claims.action == ACTION_CANCEL and booking.status not in _ACTIVE:
+                return LinkOutcome("already", booking)
+            return LinkOutcome(f"preview_{'confirm' if claims.action == ACTION_CONFIRM else 'cancel'}", booking)
+
         if claims.action == ACTION_CONFIRM:
             ok = self._bookings.change_status(
                 booking.id, (STATUS_AGENDADO, STATUS_NAO_CONFIRMOU), STATUS_CONFIRMADO, now,
@@ -188,6 +209,9 @@ class BookingLifecycleUseCase:
             if booking.status not in _ACTIVE:
                 return LinkOutcome("already", booking)
             if self._canceller is None or not self._canceller.cancel(booking):
+                current = self._bookings.get(booking.id)
+                if current is not None and current.status not in _ACTIVE:
+                    return LinkOutcome("already", booking)  # outro clique cancelou antes
                 return LinkOutcome("cancel_failed", booking)
             ok = self._bookings.change_status(
                 booking.id, _ACTIVE, STATUS_CANCELADO, now,
