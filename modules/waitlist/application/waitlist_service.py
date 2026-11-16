@@ -352,7 +352,8 @@ class WaitlistUseCase:
             try:
                 values = self._msg.values(offer.tenant_id, offer.slot_start, offer.slot_end, offer.servico,
                                           other.cliente_nome)
-                self._msg.to_client(offer.tenant_id, other.cliente_telefone, None, "waitlist_filled", values)
+                self._msg.to_client(offer.tenant_id, other.cliente_telefone, other.cliente_email, "waitlist_filled",
+                                    values, "waitlist_filled_email_subject", "waitlist_filled")
             except Exception as exc:
                 logger.error(f"[D2] Falha ao avisar vaga preenchida (candidato {other.id}): {exc}")
 
@@ -430,12 +431,9 @@ class RunWaitlistCycleUseCase:
             values = self._msg.values(tenant_id, booking.start_at, booking.end_at, booking.summary,
                                       booking.cliente_nome, booking.cliente_telefone, booking.cliente_email)
             phone = booking.cliente_telefone if booking.last_request_channel == REQUEST_CHANNEL_WHATSAPP else None
-            channel, _ = self._msg.to_client(tenant_id, phone, None, "waitlist_no_show_released", values)
-            if channel == REQUEST_CHANNEL_NONE and booking.cliente_email:
-                self._msg.email.send(
-                    [booking.cliente_email], "Horário liberado",
-                    render(self._msg.texts.get("waitlist_no_show_released"), **values),
-                )
+            # Mesmo canal por onde o pedido de confirmação chegou; e-mail se o WhatsApp falhar.
+            self._msg.to_client(tenant_id, phone, booking.cliente_email, "waitlist_no_show_released", values,
+                                "waitlist_no_show_released_email_subject", "waitlist_no_show_released")
 
     # --------------------------------------------------------------- ofertas
     def _process(self, offer: SlotOffer, settings: WaitlistSettings, now: datetime, stats: WaitlistCycleStats) -> None:

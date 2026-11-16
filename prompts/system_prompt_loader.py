@@ -176,6 +176,8 @@ _FALLBACK_PRESENCE_TEXTS = {
 _FALLBACK_WAITLIST_TEXTS = {
     'waitlist_offer_whatsapp': 'Olá, {nome}! Abriu uma vaga para {servico} {empresa_trecho}em {data} às {hora}. Quer ficar com ela? Responda SIM nos próximos {minutos} minutos. A vaga fica com quem confirmar primeiro.',
     'waitlist_offer_earlier_whatsapp': 'Olá, {nome}! Abriu uma vaga antes do seu horário: {servico} {empresa_trecho}em {data} às {hora}. Quer adiantar? Responda SIM nos próximos {minutos} minutos e trocamos o seu horário. A vaga fica com quem confirmar primeiro.',
+    'waitlist_filled_email_subject': 'A vaga de {data} às {hora} já foi preenchida',
+    'waitlist_no_show_released_email_subject': 'Seu horário de {data} às {hora} foi liberado',
     'waitlist_offer_email_subject': 'Abriu uma vaga: {servico} em {data} às {hora}',
     'waitlist_offer_email_body': 'Olá, {nome}!\n\nAbriu uma vaga para {servico} {empresa_trecho}em {data} às {hora}.\n\nPara ficar com ela, acesse o link e confirme nos próximos {minutos} minutos:\n{link_aceitar}\n\nA vaga fica com quem confirmar primeiro.',
     'waitlist_filled': 'Oi, {nome}! A vaga de {data} às {hora} já foi preenchida. Assim que abrir outra, a gente te avisa.',

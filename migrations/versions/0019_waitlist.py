@@ -61,6 +61,14 @@ WAITLIST_TEXTS = {
         "Oi, {nome}! A vaga de {data} às {hora} já foi preenchida. "
         "Assim que abrir outra, a gente te avisa.",
     ),
+    "waitlist_filled_email_subject": (
+        "WAITLIST_FILLED_EMAIL_SUBJECT (assunto do e-mail a quem não levou a vaga)",
+        "A vaga de {data} às {hora} já foi preenchida",
+    ),
+    "waitlist_no_show_released_email_subject": (
+        "WAITLIST_NO_SHOW_RELEASED_EMAIL_SUBJECT (assunto do e-mail de horário liberado por falta de confirmação)",
+        "Seu horário de {data} às {hora} foi liberado",
+    ),
     "waitlist_no_show_released": (
         "WAITLIST_NO_SHOW_RELEASED (aviso ao cliente cujo horário foi liberado por falta de confirmação)",
         "Olá, {nome}. Como não recebemos a confirmação, liberamos o seu horário de {servico} "

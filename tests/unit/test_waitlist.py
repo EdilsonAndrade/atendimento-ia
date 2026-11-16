@@ -499,6 +499,13 @@ def test_nao_confirmou_so_e_liberado_com_a_opcao_ligada_e_pedido_entregue():
     assert "não recebemos a confirmação" in msg and "marcar de novo" in msg
 
     w = World(settings=WaitlistSettings(enabled=True, release_no_shows=True))
+    ns = _no_show(w, "email")
+    w.cycle()
+    assert w.bookings.rows[ns.id].status == "cancelado"
+    assert w.email.sent[0][0] == ["ivo@example.com"] and "foi liberado" in w.email.sent[0][1]
+    assert "não recebemos a confirmação" in w.email.sent[0][2]
+
+    w = World(settings=WaitlistSettings(enabled=True, release_no_shows=True))
     ns = _no_show(w, "none")
     w.cycle()
     assert w.bookings.rows[ns.id].status == "nao_confirmou" and w.canceller.cancelled == []
@@ -530,3 +537,26 @@ def test_whatsapp_falhou_cai_no_email():
     stats = w.cycle()
     assert stats.offers_sent == 1 and "/api/v1/vaga/" in w.email.sent[0][2]
     assert w.cands()[0].channel == "email"
+
+
+def test_quem_so_tem_email_recebe_aviso_de_vaga_preenchida_por_email():
+    w = World()
+    w.join("Bia", "5519999990002")
+    w.join("Hana", None, email="hana@example.com")
+    w.cycle()
+    assert w.use_case().accept_for_client("t1", None, ["5519999990002"]).result == "accepted"
+    aviso = [e for e in w.email.sent if e[0] == ["hana@example.com"]][-1]
+    assert "já foi preenchida" in aviso[1] and "já foi preenchida" in aviso[2]
+
+
+def test_textos_da_fila_no_fallback_sao_os_da_migration():
+    import importlib.util
+    from pathlib import Path
+
+    from prompts.system_prompt_loader import _FALLBACK_WAITLIST_TEXTS
+
+    path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0019_waitlist.py"
+    spec = importlib.util.spec_from_file_location("m0019", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert {k: v[1] for k, v in mod.WAITLIST_TEXTS.items()} == _FALLBACK_WAITLIST_TEXTS
