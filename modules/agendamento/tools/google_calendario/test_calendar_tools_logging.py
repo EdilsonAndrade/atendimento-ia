@@ -99,14 +99,20 @@ class ConsultarAgendaLoggingTest(unittest.TestCase):
         self.assertIn("eventos_encontrados=0", saida)
 
 
+# Cancelamento só passa para evento do próprio cliente (ver ownership.py).
+_PERFIL_CLIENTE = {"email": "cliente@example.com"}
+_EVENTO_DO_CLIENTE = {"event_id": "evt1", "summary": "Corte", "private": {"cliente_email": "cliente@example.com"}}
+
+
 class CancelarEventoGoogleLoggingTest(unittest.TestCase):
     def test_success_emits_calendar_cancel_ok_tag(self):
         tenant_service = MagicMock()
         tenant_service.get_tenant_by_id.return_value = {"google_calendar_id": "cal@x.com"}
         calendar_service = MagicMock()
         calendar_service.delete_event.return_value = {"status": "deleted"}
+        calendar_service.get_event.return_value = _EVENTO_DO_CLIENTE
 
-        tool = build_delete_tool("1234", tenant_service, calendar_service)
+        tool = build_delete_tool("1234", tenant_service, calendar_service, customer_profile=_PERFIL_CLIENTE)
 
         with _capture_stdout() as out:
             tool.invoke({"event_id": "evt1"})
@@ -120,8 +126,9 @@ class CancelarEventoGoogleLoggingTest(unittest.TestCase):
         tenant_service.get_tenant_by_id.return_value = {"google_calendar_id": "cal@x.com"}
         calendar_service = MagicMock()
         calendar_service.delete_event.return_value = {"status": "error", "message": "not found"}
+        calendar_service.get_event.return_value = _EVENTO_DO_CLIENTE
 
-        tool = build_delete_tool("1234", tenant_service, calendar_service)
+        tool = build_delete_tool("1234", tenant_service, calendar_service, customer_profile=_PERFIL_CLIENTE)
 
         with _capture_stdout() as out:
             tool.invoke({"event_id": "evt1"})

@@ -7,7 +7,7 @@ import os
 import httpx
 from typing import Protocol
 from infrastructure.connection import DB_URI, get_db_connection
-from modules.ia.agent_graph import get_compiled_graph
+from modules.ia.agent_graph import get_compiled_graph, invoke_graph_limited
 from modules.ia.thread_session import resolve_active_thread_id
 from modules.tenant_limits.application.check_tenant_limit import CheckTenantLimitUseCase
 from modules.tenant_limits.application.notify_usage_milestones import NotifyUsageMilestonesUseCase
@@ -87,14 +87,8 @@ _grace_tasks: set[asyncio.Task] = set()
 
 
 def _invoke_graph(estado_inicial, configuracao_requisicao):
-    if graph_app is None:
-        raise ValueError("O grafo compilado não foi inicializado corretamente.")
-
-    invoke_fn = getattr(graph_app, "invoke", None)
-    if invoke_fn is None:
-        raise ValueError("O grafo compilado não expõe o método invoke().")
-
-    return invoke_fn(estado_inicial, configuracao_requisicao)
+    # Limite global de execuções simultâneas do grafo (compartilhado com o chat do site).
+    return invoke_graph_limited(graph_app, estado_inicial, configuracao_requisicao)
 
 
 def _get_conversation_key(tenant_id: str, sender_phone: str, instance_name: str) -> str:

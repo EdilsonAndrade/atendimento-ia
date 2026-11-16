@@ -28,6 +28,7 @@ def build_agendar_tool(
     calendar_service,
     thread_id: str = "unknown",
     invite_service: Optional[BookingInviteService] = None,
+    customer_profile: Optional[dict] = None,
 ) -> Callable:
     """
     Fábrica que injeta os serviços e o tenant_id ativo na Tool de Agendamento.
@@ -116,9 +117,16 @@ def build_agendar_tool(
             description=description,
             tenant_id=tenant_id,
             thread_id=thread_id,
+            # E-mail/telefone do cliente ficam gravados no evento (mesmo que o modelo não os
+            # repasse) para provar a posse da reserva depois — ver ownership.py.
             private_properties={
-                "cliente_nome": cliente_nome,
-                "cliente_email": (cliente_email or "").strip() or None,
+                chave: valor
+                for chave, valor in {
+                    "cliente_nome": cliente_nome or (customer_profile or {}).get("nome"),
+                    "cliente_email": (cliente_email or "").strip() or (customer_profile or {}).get("email") or None,
+                    "cliente_telefone": (customer_profile or {}).get("telefone"),
+                }.items()
+                if valor
             },
         )
 

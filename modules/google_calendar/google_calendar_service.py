@@ -1,10 +1,27 @@
 import os
+import threading
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
+import google_auth_httplib2
+import httplib2
 from util.time_helpers import ensure_business_timezone
 from modules.observability.interface.logger_factory import get_logger
+
+def _evento_bloqueia_horario(evento: Dict[str, Any]) -> bool:
+    """True se o evento ocupa de fato a agenda no período consultado."""
+    if evento.get("status") == "cancelled":
+        return False
+    if evento.get("transparency") == "transparent":
+        return False
+    if evento.get("eventType") in ("workingLocation", "birthday"):
+        return False
+    for participante in evento.get("attendees") or []:
+        if participante.get("self") and participante.get("responseStatus") == "declined":
+            return False
+    return True
+
 
 class GoogleCalendarService:
     def __init__(self, service_account_path: str = "credentials.json"):
@@ -24,8 +41,25 @@ class GoogleCalendarService:
             f"service_account={self.credentials.service_account_email!r} "
             f"credentials_file={os.path.abspath(service_account_path)!r}"
         )
-        # Cria a conexão com a API v3 do Google Calendar
-        self.service = build('calendar', 'v3', credentials=self.credentials)
+        # O cliente do googleapiclient (httplib2) NÃO é thread-safe. O /api/v1/chat roda
+        # cada conversa em asyncio.to_thread, então várias conversas simultâneas usavam
+        # o MESMO objeto de conexão em paralelo — sob carga isso gera erros intermitentes
+        # (SSL/IncompleteRead/respostas trocadas) que a tool converte em "Não foi possível
+        # concluir o agendamento agora". Agora cada thread tem o próprio cliente, com
+        # timeout de rede para uma chamada travada não segurar a conversa até o 504.
+        self._local = threading.local()
+        self.http_timeout_seconds = float(os.getenv("GOOGLE_CALENDAR_HTTP_TIMEOUT", "15"))
+
+    @property
+    def service(self):
+        service = getattr(self._local, "service", None)
+        if service is None:
+            http = google_auth_httplib2.AuthorizedHttp(
+                self.credentials, http=httplib2.Http(timeout=self.http_timeout_seconds)
+            )
+            service = build('calendar', 'v3', http=http, cache_discovery=False)
+            self._local.service = service
+        return service
 
     def check_availability(
         self,
@@ -59,8 +93,13 @@ class GoogleCalendarService:
             raise
 
         events = events_result.get('items', [])
-        # Retorna True se a agenda estiver livre no horário
-        return len(events) == 0
+        # Só conta como conflito o evento que realmente BLOQUEIA o horário. Antes qualquer
+        # item da lista ocupava a agenda — inclusive eventos marcados como "Disponível"
+        # (transparency=transparent: o padrão do Google para eventos de dia inteiro,
+        # feriados, lembretes), "local de trabalho" e convites recusados —, e a IA dizia
+        # "horário ocupado" para horários livres. Evento de dia inteiro marcado como
+        # "Ocupado" (ex.: férias) continua bloqueando.
+        return not any(_evento_bloqueia_horario(ev) for ev in events)
 
     def create_event(
         self,
@@ -168,7 +207,9 @@ class GoogleCalendarService:
                 "summary": item.get("summary", ""),
                 "description": item.get("description", ""),
                 "start": item.get("start", {}).get("dateTime") or item.get("start", {}).get("date"),
-                "end": item.get("end", {}).get("dateTime") or item.get("end", {}).get("date")
+                "end": item.get("end", {}).get("dateTime") or item.get("end", {}).get("date"),
+                "private": (item.get("extendedProperties") or {}).get("private") or {},
+                "blocks_time": _evento_bloqueia_horario(item),
             })
 
         return result
@@ -199,6 +240,7 @@ class GoogleCalendarService:
         return {
             "event_id": item.get("id"),
             "summary": item.get("summary", ""),
+            "description": item.get("description", ""),
             "start": item.get("start", {}).get("dateTime") or item.get("start", {}).get("date"),
             "end": item.get("end", {}).get("dateTime") or item.get("end", {}).get("date"),
             "private": (item.get("extendedProperties") or {}).get("private") or {},

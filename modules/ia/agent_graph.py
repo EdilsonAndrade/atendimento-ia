@@ -2,6 +2,7 @@
 import psycopg
 import os
 import re
+import threading
 from psycopg_pool import ConnectionPool
 from typing import TypedDict, Annotated, Sequence, Literal, Optional
 from pydantic import BaseModel, Field
@@ -47,6 +48,36 @@ from util.ai_helpers import (
 from util.time_helpers import get_tabela_dias
 from util.prompt_logger import log_llm_prompt
 from modules.observability.interface.logger_factory import get_logger
+
+
+# Janela da tabela CALENDAR REFERENCE enviada ao LLM. Com só 7 dias o modelo tinha que
+# calcular sozinho qualquer data além da semana corrente ("dia 30", "semana que vem",
+# "quinta da outra semana") e errava o dia da semana/data. get_tabela_dias devolve uma
+# LISTA; antes ela era injetada direto no prompt e virava o repr do Python
+# ("['• Hoje ...', '• Amanhã ...']"). Aqui vira uma linha por dia.
+DIAS_TABELA_CALENDARIO = int(os.getenv("CALENDAR_REFERENCE_DAYS", "21"))
+
+
+def _tabela_calendario():
+    """Primeiros 7 dias com rótulo relativo (hoje, amanhã, quinta-feira...) — o que
+    "quinta-feira" sozinha significa — e, depois, as datas seguintes como "Daqui a N dias", para o modelo não confundir a
+    quinta desta semana com a da próxima."""
+    tabela_dias, hora_atual_str, data_hoje_iso = get_tabela_dias(max(DIAS_TABELA_CALENDARIO, 7))
+    linhas = list(tabela_dias[:7])
+    for indice, linha in enumerate(tabela_dias[7:], start=7):
+        # linha original: "• Quinta-feira (quinta-feira): 26/11/2026 (ISO: '2026-11-26')"
+        resto = linha.split(" (", 1)[1] if " (" in linha else linha
+        linhas.append(f"• Daqui a {indice} dias ({resto}")
+    # A nota vai DENTRO do texto da tabela porque o template do prompt vem do banco (por
+    # tenant) e só garante o placeholder {tabela_calendario_str}. Sem ela o modelo tratava
+    # a tabela como limite de agenda e respondia "só consigo verificar os próximos 7 dias"
+    # para qualquer data além dela (bug reproduzido no chat do site em 16/11/2026).
+    linhas.append(
+        "• Datas além desta tabela também são válidas para consulta e agendamento: "
+        "a tabela é só referência para resolver termos relativos. Nunca recuse uma data "
+        "futura por estar fora dela — calcule a data ISO e consulte a agenda normalmente."
+    )
+    return "\n".join(linhas), hora_atual_str, data_hoje_iso
 # ============================================================================
 # ALTERAÇÃO DE IMPORT: Substitui o VectorManager antigo pelo GerenciadorVetores
 # ============================================================================
@@ -94,6 +125,30 @@ BOOKING_CONFIRMATION_CLAIM_PATTERN = re.compile(
     r"reagendamento\s+(foi\s+)?confirmad|foi\s+reagendad",
     re.IGNORECASE,
 )
+
+
+# Intenção explícita de agenda NA MENSAGEM DO CLIENTE. Diferente do atalho antigo
+# (removido) que olhava a mensagem da PRÓPRIA IA, aqui só o verbo do cliente conta.
+# Motivo: o routing_agent herda o contexto da conversa e, depois de uma pergunta de
+# preço/produto, classificava "e consigo agendar uma demo com vocês?" como INSTITUTIONAL.
+# O institutional_node não tem tools de agenda, então respondia "me passa seus dados que
+# a equipe entra em contato" em vez de agendar (reproduzido no chat do site em 16/11/2026).
+# O operational_node também recebe o contexto do RAG, então uma dúvida institucional
+# que caia aqui continua sendo respondida.
+BOOKING_INTENT_PATTERN = re.compile(
+    r"\b(agend\w*|reagend\w*|marc(ar|amos|ad[oa]s?)\b|remarc\w*|desmarc\w*|"
+    r"cancel(ar|a|o|amento|led)?\b|hor[aá]rios?\s+(livre|dispon[ií]ve)\w*|"
+    r"book(ing)?\b|schedul\w*|reschedul\w*|appointment)",
+    re.IGNORECASE,
+)
+
+
+def _cliente_pediu_acao_de_agenda(messages) -> bool:
+    for m in reversed(messages):
+        if isinstance(m, HumanMessage):
+            conteudo = m.content if isinstance(m.content, str) else str(m.content)
+            return bool(BOOKING_INTENT_PATTERN.search(conteudo))
+    return False
 
 
 def _resposta_sem_lastro_de_tool(resposta_ia, mensagens_chat) -> str | None:
@@ -207,14 +262,32 @@ static_tools = [
     cancelar_agendamento, 
     consulta_agendamento
 ]
-def get_tenant_tools(tenant_id: str, tenant_service, calendar_service, thread_id: str = "unknown"):
+def get_tenant_tools(
+    tenant_id: str,
+    tenant_service,
+    calendar_service,
+    thread_id: str = "unknown",
+    customer_profile: Optional[dict] = None,
+    base_thread_id: Optional[str] = None,
+):
     return [
-        build_agendar_tool(tenant_id, tenant_service, calendar_service, thread_id),
-        build_consulta_tool(tenant_id, tenant_service, calendar_service, thread_id),
-        build_delete_tool(tenant_id, tenant_service, calendar_service, thread_id),
+        build_agendar_tool(tenant_id, tenant_service, calendar_service, thread_id, customer_profile=customer_profile),
+        build_consulta_tool(
+            tenant_id, tenant_service, calendar_service, thread_id,
+            customer_profile=customer_profile, base_thread_id=base_thread_id,
+        ),
+        build_delete_tool(
+            tenant_id, tenant_service, calendar_service, thread_id,
+            customer_profile=customer_profile, base_thread_id=base_thread_id,
+        ),
     ]
 
-def get_active_tools(tenant_id: str, thread_id: str = "unknown"):
+def get_active_tools(
+    tenant_id: str,
+    thread_id: str = "unknown",
+    customer_profile: Optional[dict] = None,
+    base_thread_id: Optional[str] = None,
+):
     """Resolve as tools de agendamento do tenant a partir de uma capacidade
     explícita (`scheduling_enabled`), não de um efeito colateral.
 
@@ -233,7 +306,10 @@ def get_active_tools(tenant_id: str, thread_id: str = "unknown"):
         active_tools = []
         backend = "scheduling_disabled"
     elif google_calendar_id:
-        active_tools = get_tenant_tools(tenant_id, tenant_service, calendar_service, thread_id)
+        active_tools = get_tenant_tools(
+            tenant_id, tenant_service, calendar_service, thread_id,
+            customer_profile=customer_profile, base_thread_id=base_thread_id,
+        )
         backend = "google_calendar"
     else:
         active_tools = static_tools
@@ -365,6 +441,13 @@ def routing_agent(state: AgentState, config: RunnableConfig):
         # roteador não conseguiu decidir).
         decisao = intencao_anterior or "INSTITUTIONAL"
 
+    if decisao != "OPERATIONAL" and _cliente_pediu_acao_de_agenda(state["messages"]):
+        print(
+            f" -> 🛡️ [ROUTING_OVERRIDE] tenant_id={tenant_id} LLM classificou {decisao}, "
+            f"mas a mensagem do cliente pede ação de agenda. Forçando OPERATIONAL."
+        )
+        decisao = "OPERATIONAL"
+
     print(f"\n --- [NÓ: routing_agent] Roteador definiu a intenção: [{decisao}] ---")
     get_logger(tenant_id=tenant_id, tenant_name=tenant_id, agent="routing_agent").info(
         message=f"Routing decision: {decisao}",
@@ -442,7 +525,7 @@ def institutional_node(state: AgentState, config: RunnableConfig):
     # sem isso o institutional_node não sabia que dia era "hoje" e aceitava datas
     # já passadas em pedidos de orçamento/cotação (ex.: "para março de 2026" com o
     # sistema já em setembro/2026).
-    tabela_dias, hora_atual_str, data_hoje_iso = get_tabela_dias(7)
+    tabela_dias, hora_atual_str, data_hoje_iso = _tabela_calendario()
     prompt_final = carregar_institutional_prompt(
         tenant_id=tenant_id,
         contexto_formatado=contexto_formatado,
@@ -491,9 +574,9 @@ def operational_node(state: AgentState, config: RunnableConfig):
 
     # As tools são resolvidas ANTES do prompt para que BOOKING_INTEGRITY_RULE
     # só entre quando o tenant realmente tem agendamento habilitado.
-    all_active_tools = get_active_tools(tenant_id)
+    all_active_tools = get_active_tools(tenant_id, thread_id)
 
-    tabela_dias, hora_atual_str, data_hoje_iso = get_tabela_dias(7)
+    tabela_dias, hora_atual_str, data_hoje_iso = _tabela_calendario()
     system_prompt_str = carregar_operacional_prompt(
                             tenant_id=tenant_id,
                             tabela_calendario_str=tabela_dias,
@@ -791,7 +874,7 @@ def calendar_judge_agent(state: AgentState, config: RunnableConfig):
     conteudo = ultima_mensagem.content if isinstance(ultima_mensagem.content, str) else ""
     action_type = _tipo_acao_alegada(conteudo)
 
-    tabela_dias, _, _ = get_tabela_dias(7)
+    tabela_dias, _, _ = _tabela_calendario()
     profile = extract_customer_profile(state["messages"])
     telefone = profile.get("telefone")
 
@@ -1039,8 +1122,16 @@ def dynamic_tool_node(state: AgentState, config: RunnableConfig):
     tenant_id = configurable.get("tenant_id", "default_tenant")
     thread_id = configurable.get("thread_id", "unknown")
 
-    active_tools = get_active_tools(tenant_id, thread_id)
-    
+    # O perfil do cliente (e-mail/telefone informados na conversa) e o número do canal
+    # WhatsApp vão para as tools de agenda para que só eventos DELE sejam exibidos com
+    # detalhes ou cancelados (ver modules/agendamento/tools/google_calendario/ownership.py).
+    active_tools = get_active_tools(
+        tenant_id,
+        thread_id,
+        customer_profile=extract_customer_profile(state["messages"]),
+        base_thread_id=configurable.get("base_thread_id"),
+    )
+
     node = ToolNode(tools=active_tools, handle_tool_errors=True)
     result = node.invoke(state)
 
@@ -1124,6 +1215,30 @@ builder.add_conditional_edges(
         "end": END,
     },
 )
+
+# ============================================================================
+# LIMITE DE EXECUÇÕES SIMULTÂNEAS DO GRAFO (site + WhatsApp, mesmo processo)
+# ============================================================================
+# Cada mensagem roda o grafo inteiro numa thread (embeddings HuggingFace/torch + LLM +
+# Postgres + Google). Em 16/11/2026, 5 mensagens simultâneas no chat do site foram
+# seguidas de 502 em toda a API (processo caiu). Este semáforo segura o excesso numa
+# fila curta em vez de deixar todas as execuções disputarem CPU/RAM ao mesmo tempo.
+GRAPH_MAX_CONCURRENCY = max(1, int(os.getenv("GRAPH_MAX_CONCURRENCY", "3")))
+_graph_slots = threading.BoundedSemaphore(GRAPH_MAX_CONCURRENCY)
+
+
+def invoke_graph_limited(graph_app, estado_inicial, configuracao_requisicao):
+    """Chamada BLOQUEANTE (rodar via asyncio.to_thread) do graph_app.invoke() que
+    respeita GRAPH_MAX_CONCURRENCY. O slot é segurado pela própria thread, então uma
+    execução que estourou o timeout do endpoint continua contando até terminar."""
+    if graph_app is None:
+        raise ValueError("O grafo compilado não foi inicializado corretamente.")
+    invoke_fn = getattr(graph_app, "invoke", None)
+    if invoke_fn is None:
+        raise ValueError("O grafo compilado não expõe o método invoke().")
+    with _graph_slots:
+        return invoke_fn(estado_inicial, configuracao_requisicao)
+
 
 def get_compiled_graph():
     """

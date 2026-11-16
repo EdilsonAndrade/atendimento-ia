@@ -208,7 +208,12 @@ def test_cancelar_evento_envia_cancel_com_mesmo_uid():
     calendar_service.delete_event.return_value = {"status": "deleted", "event_id": "evt1"}
     sender = _FakeSender()
 
-    tool = build_delete_tool("t1", tenant_service, calendar_service, invite_service=BookingInviteService(sender))
+    # O cancelamento só passa para evento do próprio cliente (e-mail da conversa = e-mail do evento).
+    tool = build_delete_tool(
+        "t1", tenant_service, calendar_service,
+        invite_service=BookingInviteService(sender),
+        customer_profile={"email": "ana@gmail.com"},
+    )
     with _quiet():
         saida = tool.invoke({"event_id": "evt1"})
 
@@ -223,11 +228,23 @@ def test_cancelar_evento_sem_email_no_evento_nao_envia():
     tenant_service = MagicMock()
     tenant_service.get_tenant_by_id.return_value = {"google_calendar_id": "cal@x.com"}
     calendar_service = MagicMock()
-    calendar_service.get_event.return_value = None
+    # Evento antigo, sem e-mail gravado: a posse é provada pelo telefone na descrição.
+    calendar_service.get_event.return_value = {
+        "event_id": "evt1",
+        "summary": "Corte - Ana",
+        "description": "Telefone: (19) 99999-0001",
+        "start": "2026-11-12T09:00:00-03:00",
+        "end": "2026-11-12T10:00:00-03:00",
+        "private": {},
+    }
     calendar_service.delete_event.return_value = {"status": "deleted", "event_id": "evt1"}
     sender = _FakeSender()
 
-    tool = build_delete_tool("t1", tenant_service, calendar_service, invite_service=BookingInviteService(sender))
+    tool = build_delete_tool(
+        "t1", tenant_service, calendar_service,
+        invite_service=BookingInviteService(sender),
+        customer_profile={"telefone": "19999990001"},
+    )
     with _quiet():
         saida = tool.invoke({"event_id": "evt1"})
 

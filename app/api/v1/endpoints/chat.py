@@ -6,7 +6,7 @@ import jwt
 from fastapi import APIRouter, Request, status, HTTPException, Header, Depends
 from langchain_core.messages import HumanMessage
 from app.schemas.chat import MessageRequest, ChatResponse
-from modules.ia.agent_graph import get_compiled_graph
+from modules.ia.agent_graph import get_compiled_graph, invoke_graph_limited
 from modules.ia.thread_session import resolve_active_thread_id
 from modules.tenant_limits.application.check_tenant_limit import CheckTenantLimitUseCase
 from modules.tenant_limits.application.notify_usage_milestones import NotifyUsageMilestonesUseCase
@@ -67,14 +67,66 @@ record_conversation_turn_use_case = RecordConversationTurnUseCase(PostgresConver
 
 
 def _invoke_graph(graph_app, estado_inicial, configuracao_requisicao):
-    if graph_app is None:
-        raise ValueError("O grafo compilado não foi inicializado corretamente.")
+    # Limite global de execuções simultâneas do grafo (compartilhado com o WhatsApp).
+    return invoke_graph_limited(graph_app, estado_inicial, configuracao_requisicao)
 
-    invoke_fn = getattr(graph_app, "invoke", None)
-    if invoke_fn is None:
-        raise ValueError("O grafo compilado não expõe o método invoke().")
+CHAT_PROCESSING_TIMEOUT_SECONDS = float(os.getenv("CHAT_PROCESSING_TIMEOUT_SECONDS", "40"))
 
-    return invoke_fn(estado_inicial, configuracao_requisicao)
+
+async def _processar_mensagem_com_lock(conversation_lock, conversation_key, estado_inicial, configuracao_requisicao):
+    """Executa o grafo para UMA mensagem segurando o lock da conversa até o grafo
+    terminar de verdade.
+
+    Antes, o `asyncio.timeout(40)` liberava o lock assim que o cliente recebia o 504,
+    mas a thread do grafo (LLM + Google Calendar + checkpoint) continuava rodando. Se o
+    cliente reenviava a mensagem ("tente novamente"), a nova execução rodava em paralelo
+    com a antiga sobre o MESMO checkpoint: o agendamento da execução antiga era criado
+    sem o cliente saber e a nova via o próprio horário "ocupado" (ou duplicava a
+    reserva). Agora, no timeout, o 504 sai na hora, mas o lock só é solto quando a
+    execução órfã termina — a próxima mensagem espera e já enxerga o resultado dela.
+    """
+    loop = asyncio.get_running_loop()
+    await conversation_lock.acquire()
+    lock_entregue_a_tarefa = False
+    try:
+        last_finished_at = _chat_last_finished_at.get(conversation_key)
+        if last_finished_at is not None:
+            remaining = MESSAGE_PROCESSING_GAP_SECONDS - (loop.time() - last_finished_at)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+
+        # O invoke é bloqueante (LLM + Postgres), então roda em uma thread separada
+        # para não travar o event loop enquanto atende outras requisições.
+        tarefa = asyncio.ensure_future(
+            asyncio.to_thread(_invoke_graph, graph_app, estado_inicial, configuracao_requisicao)
+        )
+        try:
+            result = await asyncio.wait_for(asyncio.shield(tarefa), timeout=CHAT_PROCESSING_TIMEOUT_SECONDS)
+        except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError) as interrupcao:
+            # Timeout OU cliente desconectou no meio (CancelledError): nos dois casos a
+            # thread do grafo segue rodando, então o lock fica com ela.
+            def _liberar_quando_terminar(t: asyncio.Future):
+                _chat_last_finished_at[conversation_key] = loop.time()
+                conversation_lock.release()
+                if not t.cancelled() and t.exception() is not None:
+                    logger.error(
+                        f"❌ [TIMEOUT] Execução órfã da conversa {conversation_key} falhou: {t.exception()}"
+                    )
+                else:
+                    logger.warning(f"[TIMEOUT] Execução órfã da conversa {conversation_key} concluída após o 504.")
+
+            tarefa.add_done_callback(_liberar_quando_terminar)
+            lock_entregue_a_tarefa = True
+            if isinstance(interrupcao, asyncio.CancelledError):
+                raise
+            raise TimeoutError()
+
+        _chat_last_finished_at[conversation_key] = loop.time()
+        return result["messages"][-1].content
+    finally:
+        if not lock_entregue_a_tarefa:
+            conversation_lock.release()
+
 
 @router.post("/chat", response_model=ChatResponse, status_code=status.HTTP_200_OK, summary="Interagir com o Agente de IA")
 @limiter.limit("10/minute")
@@ -141,25 +193,9 @@ async def chat_interaction(
     try:
         # O lock é por conversa e não por tenant: clientes diferentes do mesmo tenant
         # podem processar mensagens em paralelo sem bloquear um ao outro.
-        async with conversation_lock:
-            now = asyncio.get_running_loop().time()
-            last_finished_at = _chat_last_finished_at.get(conversation_key)
-            if last_finished_at is not None:
-                elapsed = now - last_finished_at
-                remaining = MESSAGE_PROCESSING_GAP_SECONDS - elapsed
-                if remaining > 0:
-                    await asyncio.sleep(remaining)
-
-            # Puxamos o grafo compilado com o PostgresSaver.
-            # O invoke é bloqueante (LLM + Postgres), então roda em uma thread separada
-            # para não travar o event loop enquanto atende outras requisições.
-            async with asyncio.timeout(40.0):
-                result = await asyncio.to_thread(
-                    _invoke_graph, graph_app, estado_inicial, configuracao_requisicao
-                )
-
-            resposta_final = result["messages"][-1].content
-            _chat_last_finished_at[conversation_key] = asyncio.get_running_loop().time()
+        resposta_final = await _processar_mensagem_com_lock(
+            conversation_lock, conversation_key, estado_inicial, configuracao_requisicao
+        )
 
         # EDI-53: registra o turno em conversation_messages (histórico consultável) —
         # nunca lança, mesmo padrão de isolamento de falha do EDI-60.
@@ -189,7 +225,7 @@ async def chat_interaction(
             f"❌ [TIMEOUT] O processamento da mensagem estourou o tempo limite para a thread {payload.thread_id}"
         )
         get_logger(tenant_id=tenant_id, tenant_name=tenant_id, agent="chat_api").error(
-            message="Chat request timed out (40s)",
+            message=f"Chat request timed out ({CHAT_PROCESSING_TIMEOUT_SECONDS:.0f}s)",
             method="app.api.v1.endpoints.chat.chat_interaction",
             line=186,
             thread_id=thread_id_grafo,

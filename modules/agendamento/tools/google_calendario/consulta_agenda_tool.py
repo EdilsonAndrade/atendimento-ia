@@ -1,11 +1,15 @@
 #Consulta a agenda do Google Calendar para verificar se há conflitos de horário antes de agendar um novo compromisso.
-from typing import Callable
+from typing import Callable, Optional
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from util.tool_error_handling import safe_tool_result
 from modules.observability.interface.logger_factory import get_logger
+from modules.agendamento.tools.google_calendario.ownership import (
+    evento_pertence_ao_cliente,
+    identificadores_do_cliente,
+)
 
 class SearchAppointmentInput(BaseModel):
     # CRITICO: NAO usar data de exemplo aqui. Um literal fixo nesta descricao e enviado
@@ -15,7 +19,14 @@ class SearchAppointmentInput(BaseModel):
     end_time: str = Field(description="Data/hora final para busca no formato ISO (YYYY-MM-DDTHH:MM:SS-03:00). SEMPRE calcule a partir da tabela CALENDAR REFERENCE do prompt, nunca invente ou reutilize uma data de exemplo.")
     query: str = Field(default="", description="Nome ou telefone do cliente para filtrar os eventos (opcional)")
 
-def build_consulta_tool(tenant_id: str, tenant_service, calendar_service, thread_id: str = "unknown") -> Callable:
+def build_consulta_tool(
+    tenant_id: str,
+    tenant_service,
+    calendar_service,
+    thread_id: str = "unknown",
+    customer_profile: Optional[dict] = None,
+    base_thread_id: Optional[str] = None,
+) -> Callable:
     """
     Fábrica da Tool de Consulta para verificar disponibilidade ou localizar agendamento existente.
     """
@@ -70,11 +81,35 @@ def build_consulta_tool(tenant_id: str, tenant_service, calendar_service, thread
         if not events:
             return "Nenhum agendamento ou compromisso encontrado para esse período/filtro."
 
-        # Formata a resposta de maneira legível para a IA interpretar
-        linhas = []
+        # Privacidade no CÓDIGO (não só no prompt): evento de outro cliente aparece só
+        # como "Ocupado", sem título e sem ID — o modelo não consegue revelar nem
+        # cancelar o que não é do cliente atual (ver ownership.py).
+        ids_cliente = identificadores_do_cliente(customer_profile, base_thread_id)
+        linhas_cliente = []
+        linhas_ocupado = []
         for ev in events:
-            linhas.append(f"- ID: {ev['event_id']} | Título: {ev['summary']} | Início: {ev['start']} | Fim: {ev['end']}")
+            if evento_pertence_ao_cliente(ev, ids_cliente):
+                linhas_cliente.append(
+                    f"- ID: {ev['event_id']} | Título: {ev['summary']} | Início: {ev['start']} | Fim: {ev['end']}"
+                )
+            elif ev.get("blocks_time", True):
+                linhas_ocupado.append(f"- (ocupado) | Início: {ev['start']} | Fim: {ev['end']}")
 
-        return "Eventos encontrados na agenda:\n" + "\n".join(linhas)
+        partes = []
+        if linhas_cliente:
+            partes.append("Agendamentos DESTE cliente no período:\n" + "\n".join(linhas_cliente))
+        elif query:
+            partes.append(
+                "Nenhum agendamento deste cliente encontrado no período. Se ele disser que tem um "
+                "agendamento, peça o e-mail ou telefone usado na reserva antes de procurar de novo."
+            )
+        if linhas_ocupado:
+            partes.append(
+                "Horários ocupados por outros compromissos (não revele detalhes, não cancele):\n"
+                + "\n".join(linhas_ocupado)
+            )
+        if not partes:
+            return "Nenhum agendamento ou compromisso encontrado para esse período/filtro."
+        return "\n\n".join(partes)
 
     return consultar_agenda

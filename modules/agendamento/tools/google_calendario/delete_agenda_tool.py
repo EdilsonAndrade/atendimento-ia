@@ -5,6 +5,11 @@ from pydantic import BaseModel, Field
 
 from util.tool_error_handling import safe_tool_result
 from modules.observability.interface.logger_factory import get_logger
+from modules.agendamento.tools.google_calendario.ownership import (
+    cliente_identificado,
+    evento_pertence_ao_cliente,
+    identificadores_do_cliente,
+)
 from modules.booking_invite.application.booking_invite_service import (
     BookingInviteService,
     invite_result_text,
@@ -19,9 +24,13 @@ def build_delete_tool(
     calendar_service,
     thread_id: str = "unknown",
     invite_service: Optional[BookingInviteService] = None,
+    customer_profile: Optional[dict] = None,
+    base_thread_id: Optional[str] = None,
 ) -> Callable:
     """
     Fábrica da Tool para Deletar/Cancelar agendamentos.
+    `customer_profile`/`base_thread_id` identificam o cliente da conversa: só eventos
+    dele podem ser cancelados (ver ownership.py).
     """
     @tool("cancelar_evento_google", args_schema=DeleteAppointmentInput)
     @safe_tool_result(
@@ -64,6 +73,28 @@ def build_delete_tool(
         )
         if not isinstance(evento, dict):
             evento = None
+
+        ids_cliente = identificadores_do_cliente(customer_profile, base_thread_id)
+        if not cliente_identificado(ids_cliente):
+            print(f" -> [CALENDAR_CANCEL_BLOCKED] tenant_id={tenant_id} event_id={event_id} motivo=cliente_nao_identificado")
+            return (
+                "Cancelamento NÃO realizado: antes de cancelar, peça ao cliente o e-mail ou telefone "
+                "usado no agendamento para confirmar que a reserva é dele."
+            )
+        if evento is None or not evento_pertence_ao_cliente(evento, ids_cliente):
+            print(f" -> [CALENDAR_CANCEL_BLOCKED] tenant_id={tenant_id} event_id={event_id} motivo=evento_de_outro_cliente")
+            logger.warn(
+                message="Cancel blocked: event does not belong to this customer",
+                method="modules.agendamento.tools.google_calendario.delete_agenda_tool.cancelar_evento_google",
+                line=0,
+                thread_id=thread_id,
+                extra={"event_id": event_id, "error": "EVENT_NOT_OWNED"},
+            )
+            return (
+                "Cancelamento NÃO realizado: esse agendamento não está no nome deste cliente "
+                "(e-mail/telefone não conferem). Não revele dados da reserva; peça o e-mail ou "
+                "telefone usado no agendamento e consulte a agenda de novo."
+            )
 
         result = calendar_service.delete_event(
             calendar_id=google_calendar_id,

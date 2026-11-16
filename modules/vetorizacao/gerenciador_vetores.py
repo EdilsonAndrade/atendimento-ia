@@ -6,6 +6,15 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from infrastructure.connection import DB_URI
 
+# Cada chamada de embedding em paralelo (várias conversas ao mesmo tempo) abriria seu
+# próprio pool de threads do torch com todos os núcleos — pico de CPU/RAM sob carga.
+try:
+    import torch
+
+    torch.set_num_threads(max(1, int(os.getenv("TORCH_NUM_THREADS", "2"))))
+except Exception as e:  # torch ausente em ambientes de teste
+    print(f"⚠️ Alerta: não foi possível limitar threads do torch: {e}")
+
 print("🚀 [GLOBAL] Carregando modelo HuggingFace na memória...")
 _GLOBAL_EMBEDDINGS = HuggingFaceEmbeddings(model_name="paraphrase-multilingual-MiniLM-L12-v2")
 

@@ -67,7 +67,12 @@ services:
   chatatendimento-api:
     image: ghcr.io/edilsonandrade/atendimento-ia:latest
     container_name: chatatendimento-api
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    # Era o único serviço sem política de restart: qualquer queda (OOM, exceção fatal)
+    # deixava o chat do site em 502 até alguém subir o container na mão.
+    restart: always
+    # --proxy-headers/--forwarded-allow-ips: confia no X-Forwarded-For do Nginx Proxy
+    # Manager para request.client refletir o IP real do visitante (rate limit por IP).
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     ports:
       - "8001:8000"
     extra_hosts:
