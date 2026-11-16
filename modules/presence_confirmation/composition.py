@@ -91,6 +91,12 @@ async def _loop(interval: float) -> None:
             await asyncio.to_thread(run_waitlist_cycle_once)  # D2: fila de espera / vagas abertas
         except Exception as exc:
             logger.error(f"[D2] Falha no ciclo da fila de espera: {exc}")
+        try:
+            from modules.lead_recovery.composition import run_recovery_cycle_once
+
+            await asyncio.to_thread(run_recovery_cycle_once)  # D3: recuperação de quem não agendou
+        except Exception as exc:
+            logger.error(f"[D3] Falha no ciclo de recuperação: {exc}")
         await asyncio.sleep(interval)
 
 

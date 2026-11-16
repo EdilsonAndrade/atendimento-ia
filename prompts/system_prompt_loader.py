@@ -172,6 +172,12 @@ _FALLBACK_PRESENCE_TEXTS = {
     ),
 }
 
+# D3 (recuperação de quem não agendou): cópia do que a migration 0020_lead_recovery grava.
+_FALLBACK_RECOVERY_TEXTS = {
+    'recovery_first_fallback': 'Oi, {nome}! Vi que você conversou com a gente e não chegou a marcar um horário. Quer que eu veja as opções para você? É só responder aqui.',
+    'recovery_second_attempt': 'Oi, {nome}! Ainda posso te ajudar a marcar um horário? É só responder esta mensagem.',
+}
+
 # D2 (fila de espera e encaixe): cópia do que a migration 0019_waitlist grava.
 _FALLBACK_WAITLIST_TEXTS = {
     'waitlist_offer_whatsapp': 'Olá, {nome}! Abriu uma vaga para {servico} {empresa_trecho}em {data} às {hora}. Quer ficar com ela? Responda SIM nos próximos {minutos} minutos. A vaga fica com quem confirmar primeiro.',
@@ -270,7 +276,7 @@ def carregar_past_date_awareness_rule(data_hoje_iso: str) -> str:
 def carregar_presence_text(prompt_key: str) -> str:
     """Textos da confirmação de presença (D1, migration 0018_presence_confirm) e da
     fila de espera (D2, migration 0019_waitlist)."""
-    fallbacks = {**_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_WAITLIST_TEXTS}
+    fallbacks = {**_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_WAITLIST_TEXTS, **_FALLBACK_RECOVERY_TEXTS}
     if prompt_key not in fallbacks:
         raise KeyError(prompt_key)
     return _carregar_com_fallback(prompt_key, fallbacks[prompt_key])

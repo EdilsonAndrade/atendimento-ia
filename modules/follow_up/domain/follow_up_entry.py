@@ -21,6 +21,7 @@ class Status(str, Enum):
     ENVIADO = "enviado"
     DESCARTADO = "descartado"
     OPT_OUT = "opt_out"
+    ENCERRADO = "encerrado"  # D3: recuperação parou (cliente respondeu, agendou...)
 
 
 # Outcomes para os quais um rascunho de follow-up faz sentido (FR-003).
