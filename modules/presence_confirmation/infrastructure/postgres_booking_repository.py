@@ -10,13 +10,21 @@ import psycopg
 from psycopg.rows import dict_row
 
 from infrastructure.connection import DB_URI
-from modules.presence_confirmation.domain.booking import MAX_REQUESTS, STATUS_AGENDADO, BookingRecord
+from modules.presence_confirmation.domain.booking import (
+    MAX_REQUESTS,
+    STATUS_AGENDADO,
+    STATUS_CANCELADO,
+    STATUS_CONFIRMADO,
+    STATUS_NAO_CONFIRMOU,
+    STATUS_REMARCADO,
+    BookingRecord,
+)
 
 _COLUMNS = (
     "id, tenant_id, google_event_id, start_at, end_at, summary, cliente_nome, cliente_telefone, "
     "cliente_email, channel, base_thread_id, active_thread_id, status, confirmation_requests_sent, "
     "last_request_at, last_request_channel, link_nonce, rescheduled_from_event_id, "
-    "rescheduled_to_event_id, status_changed_at, status_thread_id, created_at"
+    "rescheduled_to_event_id, status_changed_at, status_thread_id, wants_earlier, created_at"
 )
 
 
@@ -181,3 +189,40 @@ class PostgresBookingRepository:
                     (previous_last_request_at, booking_id, STATUS_AGENDADO, claimed_sent),
                 )
                 return cur.rowcount == 1
+
+    # ------------------------------------------------------------------ D2
+    def _select(self, where: str, params: tuple, order: str = "start_at", limit: int = 1000) -> list[BookingRecord]:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {_COLUMNS} FROM booking_records WHERE {where} ORDER BY {order} LIMIT {limit}", params)
+                return [_to_record(r) for r in cur.fetchall()]
+
+    def list_freed(self, tenant_ids: list[str], since: datetime, min_start: datetime) -> list[BookingRecord]:
+        if not tenant_ids:
+            return []
+        return self._select(
+            "tenant_id = ANY(%s) AND status = ANY(%s) AND status_changed_at >= %s AND start_at > %s",
+            (tenant_ids, [STATUS_CANCELADO, STATUS_REMARCADO], since, min_start),
+        )
+
+    def list_wants_earlier(self, tenant_id: str, after_start: datetime) -> list[BookingRecord]:
+        return self._select(
+            "tenant_id = %s AND wants_earlier AND status = ANY(%s) AND start_at > %s",
+            (tenant_id, [STATUS_AGENDADO, STATUS_CONFIRMADO], after_start), order="created_at, id",
+        )
+
+    def set_wants_earlier(self, booking_id: int) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE booking_records SET wants_earlier = true, updated_at = now() WHERE id = %s",
+                    (booking_id,),
+                )
+
+    def list_no_shows(self, tenant_ids: list[str], min_start: datetime) -> list[BookingRecord]:
+        if not tenant_ids:
+            return []
+        return self._select(
+            "tenant_id = ANY(%s) AND status = %s AND start_at > %s",
+            (tenant_ids, STATUS_NAO_CONFIRMOU, min_start),
+        )

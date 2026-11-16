@@ -60,6 +60,23 @@ class BookingRepository(Protocol):
         de novo). Compare-and-set: só volta se o contador ainda for `claimed_sent`."""
         ...
 
+    # ---- D2 (fila de espera)
+    def list_freed(self, tenant_ids: list[str], since: datetime, min_start: datetime) -> list[BookingRecord]:
+        """Cancelados/remarcados desde `since` cujo horário ainda começa depois de `min_start`
+        (vagas que abriram)."""
+        ...
+
+    def list_wants_earlier(self, tenant_id: str, after_start: datetime) -> list[BookingRecord]:
+        """Agendados/confirmados com `wants_earlier` e início depois de `after_start`, por criação."""
+        ...
+
+    def set_wants_earlier(self, booking_id: int) -> None:
+        ...
+
+    def list_no_shows(self, tenant_ids: list[str], min_start: datetime) -> list[BookingRecord]:
+        """`nao_confirmou` com início depois de `min_start`."""
+        ...
+
 
 class PresenceSettingsRepository(Protocol):
     def get(self, tenant_id: str) -> PresenceSettings | None:

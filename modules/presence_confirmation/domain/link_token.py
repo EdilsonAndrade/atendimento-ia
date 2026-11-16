@@ -15,7 +15,9 @@ from datetime import datetime, timezone
 ACTION_CONFIRM = "confirmar"
 ACTION_RESCHEDULE = "remarcar"
 ACTION_CANCEL = "cancelar"
-ACTIONS = (ACTION_CONFIRM, ACTION_RESCHEDULE, ACTION_CANCEL)
+# D2: aceite de vaga pelo e-mail. Aqui `b` é o id do candidato (slot_offer_candidates).
+ACTION_ACCEPT_SLOT = "aceitar_vaga"
+ACTIONS = (ACTION_CONFIRM, ACTION_RESCHEDULE, ACTION_CANCEL, ACTION_ACCEPT_SLOT)
 
 
 class InvalidLinkToken(Exception):
