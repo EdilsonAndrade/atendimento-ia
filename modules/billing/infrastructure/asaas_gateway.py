@@ -1,0 +1,107 @@
+"""Adapter da API v3 do Asaas (EDI-139) — Infrastructure layer.
+
+O cartão é digitado no checkout hospedado do Asaas: nenhum dado de cartão passa
+por aqui. Sem plano pré-cadastrado — o valor vai em cada checkout.
+Erros do Asaas vêm como `{"errors": [{"code", "description"}]}`.
+"""
+import logging
+import os
+from datetime import datetime, timezone
+
+import httpx
+
+from modules.billing.application.ports import BillingGatewayError, CheckoutSession
+from modules.billing.domain.subscription import Subscription
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_BASE_URL = "https://api-sandbox.asaas.com/v3"
+CHECKOUT_MINUTES_TO_EXPIRE = 1440
+
+
+def _error_message(response: httpx.Response) -> str:
+    try:
+        errors = response.json().get("errors") or []
+    except ValueError:
+        return f"HTTP {response.status_code}"
+    return "; ".join(error.get("description", "") for error in errors) or f"HTTP {response.status_code}"
+
+
+class AsaasGateway:
+    def __init__(self, timeout: float = 15.0):
+        self._api_key = os.getenv("ASAAS_API_KEY", "")
+        self._base_url = os.getenv("ASAAS_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
+        portal_url = os.getenv("CLIENT_PORTAL_URL", "https://interasisai.com.br").rstrip("/")
+        self._return_url = f"{portal_url}/pt-BR/portal?aba=assinatura"
+        self._timeout = timeout
+
+    def _request(self, method: str, path: str, body: dict) -> dict:
+        if not self._api_key:
+            raise BillingGatewayError("ASAAS_API_KEY não configurada.")
+        try:
+            response = httpx.request(
+                method,
+                f"{self._base_url}{path}",
+                json=body,
+                headers={"access_token": self._api_key, "User-Agent": "InterasisAI"},
+                timeout=self._timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise BillingGatewayError(f"Asaas indisponível: {exc}") from exc
+        if response.status_code >= 400:
+            message = _error_message(response)
+            logger.error("[EDI-139] Asaas recusou %s %s: %s", method, path, message)
+            raise BillingGatewayError(message)
+        return response.json()
+
+    def ensure_customer(self, subscription: Subscription) -> str:
+        if subscription.asaas_customer_id:
+            return subscription.asaas_customer_id
+        customer = self._request(
+            "POST",
+            "/customers",
+            {
+                "name": subscription.billing_name,
+                "cpfCnpj": subscription.billing_cpf_cnpj,
+                "email": subscription.billing_email,
+                "externalReference": subscription.tenant_id,
+            },
+        )
+        return customer["id"]
+
+    def _checkout(self, subscription: Subscription, customer_id: str, charge_type: str, item: dict) -> CheckoutSession:
+        body = {
+            "billingTypes": ["CREDIT_CARD"],
+            "chargeTypes": [charge_type],
+            "minutesToExpire": CHECKOUT_MINUTES_TO_EXPIRE,
+            "callback": {
+                "successUrl": f"{self._return_url}&checkout=sucesso",
+                "cancelUrl": f"{self._return_url}&checkout=cancelado",
+                "expiredUrl": f"{self._return_url}&checkout=expirado",
+            },
+            "items": [item],
+            "customer": customer_id,
+            "externalReference": subscription.tenant_id,
+        }
+        if charge_type == "RECURRENT":
+            body["subscription"] = {
+                "cycle": "MONTHLY",
+                "nextDueDate": datetime.now(timezone.utc).date().isoformat(),
+            }
+        checkout = self._request("POST", "/checkouts", body)
+        return CheckoutSession(id=checkout["id"], url=checkout["link"])
+
+    def create_subscription_checkout(
+        self, subscription: Subscription, customer_id: str, description: str
+    ) -> CheckoutSession:
+        item = {"name": description, "quantity": 1, "value": subscription.monthly_price_cents / 100}
+        return self._checkout(subscription, customer_id, "RECURRENT", item)
+
+    def create_setup_fee_checkout(
+        self, subscription: Subscription, customer_id: str, description: str
+    ) -> CheckoutSession:
+        item = {"name": description, "quantity": 1, "value": subscription.setup_fee_cents / 100}
+        return self._checkout(subscription, customer_id, "DETACHED", item)
+
+    def inactivate_subscription(self, asaas_subscription_id: str) -> None:
+        self._request("PUT", f"/subscriptions/{asaas_subscription_id}", {"status": "INACTIVE"})
