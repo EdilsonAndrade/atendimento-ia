@@ -12,10 +12,10 @@
 
 ## Front
 
-- [ ] T08 Admin: página Planos + proxies
-- [ ] T09 Admin: card Assinatura no tenant + proxies
-- [ ] T10 Portal: aba Assinatura + allowlist do proxy do portal
-- [ ] T11 i18n (pt-BR/en/es) e testes dos componentes
+- [x] T08 Admin: página Planos + proxies
+- [x] T09 Admin: card Assinatura no tenant + proxies
+- [x] T10 Portal: aba Assinatura + allowlist do proxy do portal
+- [x] T11 i18n (pt-BR/en/es) e testes dos componentes
 
 ## Validação
 
