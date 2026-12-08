@@ -17,6 +17,15 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api-sandbox.asaas.com/v3"
 CHECKOUT_MINUTES_TO_EXPIRE = 1440
+ITEM_NAME_MAX_LENGTH = 30  # limite do Asaas para `items[].name` no checkout
+ITEM_DESCRIPTION = "InterasisAI Connect"
+
+
+def _item(name: str, cents: int) -> dict:
+    """Item do checkout: o nome vai cortado no limite do Asaas; a marca vai na descrição."""
+    if len(name) > ITEM_NAME_MAX_LENGTH:
+        name = name[: ITEM_NAME_MAX_LENGTH - 1].rstrip() + "…"
+    return {"name": name, "description": ITEM_DESCRIPTION, "quantity": 1, "value": cents / 100}
 
 
 def _error_message(response: httpx.Response) -> str:
@@ -94,13 +103,13 @@ class AsaasGateway:
     def create_subscription_checkout(
         self, subscription: Subscription, customer_id: str, description: str
     ) -> CheckoutSession:
-        item = {"name": description, "quantity": 1, "value": subscription.monthly_price_cents / 100}
+        item = _item(description, subscription.monthly_price_cents)
         return self._checkout(subscription, customer_id, "RECURRENT", item)
 
     def create_setup_fee_checkout(
         self, subscription: Subscription, customer_id: str, description: str
     ) -> CheckoutSession:
-        item = {"name": description, "quantity": 1, "value": subscription.setup_fee_cents / 100}
+        item = _item(description, subscription.setup_fee_cents)
         return self._checkout(subscription, customer_id, "DETACHED", item)
 
     def inactivate_subscription(self, asaas_subscription_id: str) -> None:

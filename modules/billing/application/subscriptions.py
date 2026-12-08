@@ -223,8 +223,11 @@ class ClientSubscriptionUseCase:
         subscription = current.with_changes(**changes)
 
         customer_id = self._gateway.ensure_customer(subscription)
+        if customer_id != current.asaas_customer_id:
+            # Guarda o cliente já criado no Asaas: se o checkout falhar, a nova tentativa não duplica o cliente.
+            self._repository.save(current.with_changes(asaas_customer_id=customer_id))
         checkout = self._gateway.create_subscription_checkout(
-            subscription, customer_id, f"InterasisAI Connect — plano {plan.name}"
+            subscription, customer_id, f"Plano {plan.name}"
         )
         status = STATUS_PENDING_PAYMENT if subscription.status == STATUS_CANCELED else subscription.status
         if status == STATUS_TRIALING and not subscription.ai_allowed(self._clock()):
@@ -246,7 +249,7 @@ class ClientSubscriptionUseCase:
         if not subscription.asaas_customer_id:
             raise SubscriptionStateError("Assine um plano antes de pagar a implantação.")
         checkout = self._gateway.create_setup_fee_checkout(
-            subscription, subscription.asaas_customer_id, f"InterasisAI Connect — implantação {subscription.plan.name}"
+            subscription, subscription.asaas_customer_id, f"Implantação {subscription.plan.name}"
         )
         self._repository.save(subscription.with_changes(asaas_setup_checkout_id=checkout.id))
         return checkout.url

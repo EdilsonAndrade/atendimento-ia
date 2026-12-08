@@ -385,3 +385,36 @@ def test_falha_ao_aplicar_libera_o_evento_para_reenvio():
     with pytest.raises(RuntimeError):
         webhook.execute({"id": "evt_8", "event": "CHECKOUT_PAID", "checkout": {"id": "chk"}})
     assert "evt_8" not in events.ids
+
+
+# ------------------------------------------------------------ gateway Asaas
+
+
+def test_checkout_item_name_respects_asaas_limit():
+    from modules.billing.infrastructure.asaas_gateway import ITEM_NAME_MAX_LENGTH, _item
+
+    item = _item("Implantação Plano Com Um Nome Muito Comprido", 190000)
+
+    assert len(item["name"]) <= ITEM_NAME_MAX_LENGTH
+    assert item["value"] == 1900.0
+    assert item["description"] == "InterasisAI Connect"
+    assert _item("Plano Essencial", 69700)["name"] == "Plano Essencial"
+
+
+def test_checkout_que_falha_guarda_o_cliente_do_asaas():
+    from modules.billing.application.ports import BillingGatewayError
+
+    class FailingCheckout(FakeGateway):
+        def create_subscription_checkout(self, subscription, customer_id, description):
+            raise BillingGatewayError("Checkout desabilitado.")
+
+    subs = FakeSubscriptions()
+    subs.save(trialing())
+    gateway = FailingCheckout()
+    use_case = make_client(subs, gateway)
+
+    with pytest.raises(BillingGatewayError):
+        use_case.start_checkout("clinica", "plan-essential", "Clínica", "12345678000190", "a@b.com")
+
+    assert subs.get("clinica").asaas_customer_id == "cus_1"
+
