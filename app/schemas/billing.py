@@ -124,6 +124,13 @@ class BillingData(BaseModel):
     name: str
     cpf_cnpj: str
     email: str
+    phone: Optional[str] = None
+    postal_code: Optional[str] = None
+    address: Optional[str] = None
+    address_number: Optional[str] = None
+    complement: Optional[str] = None
+    province: Optional[str] = None
+    city: Optional[str] = None
 
 
 class ClientSubscriptionResponse(BaseModel):
@@ -144,7 +151,18 @@ class ClientSubscriptionResponse(BaseModel):
         sub = view.subscription
         billing = None
         if sub.billing_name and sub.billing_cpf_cnpj and sub.billing_email:
-            billing = BillingData(name=sub.billing_name, cpf_cnpj=sub.billing_cpf_cnpj, email=sub.billing_email)
+            billing = BillingData(
+                name=sub.billing_name,
+                cpf_cnpj=sub.billing_cpf_cnpj,
+                email=sub.billing_email,
+                phone=sub.billing_phone,
+                postal_code=sub.billing_postal_code,
+                address=sub.billing_address,
+                address_number=sub.billing_address_number,
+                complement=sub.billing_complement,
+                province=sub.billing_province,
+                city=sub.billing_city,
+            )
         return cls(
             plan=ClientPlan(
                 id=sub.plan.id,
@@ -171,6 +189,13 @@ class CheckoutRequest(BaseModel):
     billing_name: str = Field(min_length=1, max_length=120)
     billing_cpf_cnpj: str = Field(min_length=11, max_length=20)
     billing_email: str = Field(min_length=3, max_length=120)
+    billing_phone: str = Field(min_length=10, max_length=20)
+    billing_postal_code: str = Field(min_length=8, max_length=10)
+    billing_address: str = Field(min_length=1, max_length=200)
+    billing_address_number: str = Field(min_length=1, max_length=20)
+    billing_complement: str = Field(default="", max_length=100)
+    billing_province: str = Field(min_length=1, max_length=100)
+    billing_city: str = Field(min_length=1, max_length=100)
 
 
 class CheckoutResponse(BaseModel):

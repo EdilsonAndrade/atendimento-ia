@@ -12,7 +12,7 @@ from modules.billing.application.ports import (
     SubscriptionStateError,
     TenantNotFoundError,
 )
-from modules.billing.application.subscriptions import ClientSubscriptionUseCase, SubscriptionAdminUseCase
+from modules.billing.application.subscriptions import BillingDetails, ClientSubscriptionUseCase, SubscriptionAdminUseCase
 from modules.billing.domain.plan import InvalidPlanError, Plan
 from modules.billing.domain.subscription import (
     STATUS_ACTIVE,
@@ -87,7 +87,7 @@ class FakeGateway:
     def __init__(self):
         self.calls = []
 
-    def ensure_customer(self, subscription):
+    def save_customer(self, subscription):
         self.calls.append(("customer", subscription.billing_cpf_cnpj))
         return subscription.asaas_customer_id or "cus_1"
 
@@ -123,6 +123,22 @@ class FakeNotifier:
 
     def payment_overdue(self, subscription):
         self.overdue.append(subscription.tenant_id)
+
+
+def billing(name="Clínica", cpf_cnpj="12345678901", email="a@b.com", **changes) -> BillingDetails:
+    data = dict(
+        name=name,
+        cpf_cnpj=cpf_cnpj,
+        email=email,
+        phone="(11) 97745-6057",
+        postal_code="01310-100",
+        address="Av. Paulista",
+        address_number="1000",
+        province="Bela Vista",
+        city="São Paulo",
+    )
+    data.update(changes)
+    return BillingDetails(**data)
 
 
 def trialing(**changes) -> Subscription:
@@ -240,8 +256,7 @@ def test_cliente_assina_e_recebe_link_do_checkout():
     subs = FakeSubscriptions()
     subs.save(trialing())
     gateway = FakeGateway()
-    url = make_client(subs, gateway).start_checkout("clinica", "plan-pro", "Clínica Demo", "12.345.678/0001-90",
-                                                    "financeiro@clinica.com")
+    url = make_client(subs, gateway).start_checkout("clinica", "plan-pro", billing("Clínica Demo", "12.345.678/0001-90", "financeiro@clinica.com"))
     sub = subs.get("clinica")
     assert url == "https://asaas.test/c/chk_sub"
     assert sub.plan.id == "plan-pro"
@@ -254,7 +269,7 @@ def test_cliente_assina_e_recebe_link_do_checkout():
 def test_cliente_com_teste_vencido_fica_aguardando_pagamento():
     subs = FakeSubscriptions()
     subs.save(trialing(trial_ends_at=NOW - timedelta(days=1)))
-    make_client(subs).start_checkout("clinica", "plan-essential", "Clínica", "12345678901", "a@b.com")
+    make_client(subs).start_checkout("clinica", "plan-essential", billing("Clínica", "12345678901", "a@b.com"))
     assert subs.get("clinica").status == STATUS_PENDING_PAYMENT
 
 
@@ -263,10 +278,10 @@ def test_cliente_nao_assina_com_documento_invalido_nem_ativo():
     subs.save(trialing())
     client = make_client(subs)
     with pytest.raises(InvalidSubscriptionError):
-        client.start_checkout("clinica", "plan-essential", "Clínica", "123", "a@b.com")
+        client.start_checkout("clinica", "plan-essential", billing("Clínica", "123", "a@b.com"))
     subs.save(trialing(status=STATUS_ACTIVE))
     with pytest.raises(SubscriptionStateError):
-        client.start_checkout("clinica", "plan-essential", "Clínica", "12345678901", "a@b.com")
+        client.start_checkout("clinica", "plan-essential", billing("Clínica", "12345678901", "a@b.com"))
 
 
 def test_implantacao_exige_cliente_e_nao_dispensada():
@@ -414,7 +429,30 @@ def test_checkout_que_falha_guarda_o_cliente_do_asaas():
     use_case = make_client(subs, gateway)
 
     with pytest.raises(BillingGatewayError):
-        use_case.start_checkout("clinica", "plan-essential", "Clínica", "12345678000190", "a@b.com")
+        use_case.start_checkout("clinica", "plan-essential", billing("Clínica", "12345678000190", "a@b.com"))
 
     assert subs.get("clinica").asaas_customer_id == "cus_1"
+
+
+def test_checkout_exige_telefone_e_endereco():
+    subs = FakeSubscriptions()
+    subs.save(trialing())
+    client = make_client(subs)
+    with pytest.raises(InvalidSubscriptionError, match="telefone"):
+        client.start_checkout("clinica", "plan-essential", billing(phone="1234"))
+    with pytest.raises(InvalidSubscriptionError, match="CEP"):
+        client.start_checkout("clinica", "plan-essential", billing(postal_code="0131"))
+    with pytest.raises(InvalidSubscriptionError, match="número"):
+        client.start_checkout("clinica", "plan-essential", billing(address_number=" "))
+
+
+def test_checkout_guarda_endereco_normalizado():
+    subs = FakeSubscriptions()
+    subs.save(trialing())
+    make_client(subs).start_checkout("clinica", "plan-essential", billing(complement=""))
+    sub = subs.get("clinica")
+    assert sub.billing_phone == "11977456057"
+    assert sub.billing_postal_code == "01310100"
+    assert sub.billing_city == "São Paulo"
+    assert sub.billing_complement is None
 

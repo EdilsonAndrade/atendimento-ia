@@ -1,7 +1,7 @@
 """Assinatura do tenant: configuração pelo admin e fluxo do cliente (EDI-139) — Application layer."""
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -175,6 +175,61 @@ def _digits(value: str) -> str:
     return re.sub(r"\D", "", value or "")
 
 
+@dataclass(frozen=True)
+class BillingDetails:
+    """Dados de cobrança que o Asaas exige do cliente para abrir o checkout."""
+
+    name: str
+    cpf_cnpj: str
+    email: str
+    phone: str
+    postal_code: str
+    address: str
+    address_number: str
+    province: str
+    city: str
+    complement: str = field(default="")
+
+    def validated(self) -> dict:
+        """Normaliza e valida; devolve os campos `billing_*` da assinatura."""
+        name = (self.name or "").strip()
+        cpf_cnpj = _digits(self.cpf_cnpj)
+        email = (self.email or "").strip()
+        phone = _digits(self.phone)
+        postal_code = _digits(self.postal_code)
+        if not name:
+            raise InvalidSubscriptionError("Informe o nome ou a razão social.")
+        if len(cpf_cnpj) not in (11, 14):
+            raise InvalidSubscriptionError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos).")
+        if not _EMAIL.match(email):
+            raise InvalidSubscriptionError("Informe um e-mail válido.")
+        if len(phone) not in (10, 11):
+            raise InvalidSubscriptionError("Informe um telefone com DDD.")
+        if len(postal_code) != 8:
+            raise InvalidSubscriptionError("Informe um CEP com 8 dígitos.")
+        required = {
+            "o endereço": self.address,
+            "o número": self.address_number,
+            "o bairro": self.province,
+            "a cidade": self.city,
+        }
+        for label, value in required.items():
+            if not (value or "").strip():
+                raise InvalidSubscriptionError(f"Informe {label}.")
+        return dict(
+            billing_name=name,
+            billing_cpf_cnpj=cpf_cnpj,
+            billing_email=email,
+            billing_phone=phone,
+            billing_postal_code=postal_code,
+            billing_address=self.address.strip(),
+            billing_address_number=self.address_number.strip(),
+            billing_complement=(self.complement or "").strip() or None,
+            billing_province=self.province.strip(),
+            billing_city=self.city.strip(),
+        )
+
+
 class ClientSubscriptionUseCase:
     def __init__(
         self,
@@ -196,9 +251,7 @@ class ClientSubscriptionUseCase:
     def plans(self) -> list[Plan]:
         return self._plans.list(only_active=True)
 
-    def start_checkout(
-        self, tenant_id: str, plan_id: str, billing_name: str, billing_cpf_cnpj: str, billing_email: str
-    ) -> str:
+    def start_checkout(self, tenant_id: str, plan_id: str, billing: BillingDetails) -> str:
         current = self._require(tenant_id)
         if current.status not in (STATUS_TRIALING, STATUS_PENDING_PAYMENT, STATUS_CANCELED):
             raise SubscriptionStateError("Esta assinatura não pode ser contratada agora.")
@@ -206,26 +259,16 @@ class ClientSubscriptionUseCase:
         if plan is None or not plan.active:
             raise PlanNotFoundError()
 
-        name = (billing_name or "").strip()
-        cpf_cnpj = _digits(billing_cpf_cnpj)
-        email = (billing_email or "").strip()
-        if not name:
-            raise InvalidSubscriptionError("Informe o nome ou a razão social.")
-        if len(cpf_cnpj) not in (11, 14):
-            raise InvalidSubscriptionError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos).")
-        if not _EMAIL.match(email):
-            raise InvalidSubscriptionError("Informe um e-mail válido.")
-
-        changes = dict(plan=plan, billing_name=name, billing_cpf_cnpj=cpf_cnpj, billing_email=email)
+        billing_fields = billing.validated()
+        changes = dict(plan=plan, **billing_fields)
         if plan.id != current.plan.id:
             # Preço sob medida vale para o plano em que o admin o definiu.
             changes.update(custom_monthly_price_cents=None, custom_setup_fee_cents=None)
         subscription = current.with_changes(**changes)
 
-        customer_id = self._gateway.ensure_customer(subscription)
-        if customer_id != current.asaas_customer_id:
-            # Guarda o cliente já criado no Asaas: se o checkout falhar, a nova tentativa não duplica o cliente.
-            self._repository.save(current.with_changes(asaas_customer_id=customer_id))
+        customer_id = self._gateway.save_customer(subscription)
+        # Guarda cliente e endereço antes do checkout: se ele falhar, a nova tentativa não duplica o cliente.
+        self._repository.save(current.with_changes(asaas_customer_id=customer_id, **billing_fields))
         checkout = self._gateway.create_subscription_checkout(
             subscription, customer_id, f"Plano {plan.name}"
         )

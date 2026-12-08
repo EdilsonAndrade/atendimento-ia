@@ -47,6 +47,13 @@ class Subscription:
     billing_name: str | None = None
     billing_cpf_cnpj: str | None = None
     billing_email: str | None = None
+    billing_phone: str | None = None
+    billing_postal_code: str | None = None
+    billing_address: str | None = None
+    billing_address_number: str | None = None
+    billing_complement: str | None = None
+    billing_province: str | None = None
+    billing_city: str | None = None
     asaas_customer_id: str | None = None
     asaas_checkout_id: str | None = None
     asaas_setup_checkout_id: str | None = None

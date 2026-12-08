@@ -63,20 +63,22 @@ class AsaasGateway:
             raise BillingGatewayError(message)
         return response.json()
 
-    def ensure_customer(self, subscription: Subscription) -> str:
-        if subscription.asaas_customer_id:
-            return subscription.asaas_customer_id
-        customer = self._request(
-            "POST",
-            "/customers",
-            {
-                "name": subscription.billing_name,
-                "cpfCnpj": subscription.billing_cpf_cnpj,
-                "email": subscription.billing_email,
-                "externalReference": subscription.tenant_id,
-            },
-        )
-        return customer["id"]
+    def save_customer(self, subscription: Subscription) -> str:
+        """Cria o cliente ou atualiza o existente: o checkout exige telefone e endereço completos."""
+        body = {
+            "name": subscription.billing_name,
+            "cpfCnpj": subscription.billing_cpf_cnpj,
+            "email": subscription.billing_email,
+            "mobilePhone": subscription.billing_phone,
+            "postalCode": subscription.billing_postal_code,
+            "address": subscription.billing_address,
+            "addressNumber": subscription.billing_address_number,
+            "complement": subscription.billing_complement,
+            "province": subscription.billing_province,
+            "externalReference": subscription.tenant_id,
+        }
+        path = f"/customers/{subscription.asaas_customer_id}" if subscription.asaas_customer_id else "/customers"
+        return self._request("POST", path, body)["id"]
 
     def _checkout(self, subscription: Subscription, customer_id: str, charge_type: str, item: dict) -> CheckoutSession:
         body = {

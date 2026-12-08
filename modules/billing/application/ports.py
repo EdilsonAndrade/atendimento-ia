@@ -70,7 +70,9 @@ class BillingEventStore(Protocol):
 
 
 class BillingGateway(Protocol):
-    def ensure_customer(self, subscription: Subscription) -> str: ...
+    def save_customer(self, subscription: Subscription) -> str:
+        """Cria o cliente no Asaas ou atualiza o já existente com os dados de cobrança; devolve o id."""
+        ...
 
     def create_subscription_checkout(
         self, subscription: Subscription, customer_id: str, description: str

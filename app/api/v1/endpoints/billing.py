@@ -30,7 +30,11 @@ from modules.billing.application.ports import (
     SubscriptionStateError,
     TenantNotFoundError,
 )
-from modules.billing.application.subscriptions import ClientSubscriptionUseCase, SubscriptionAdminUseCase
+from modules.billing.application.subscriptions import (
+    BillingDetails,
+    ClientSubscriptionUseCase,
+    SubscriptionAdminUseCase,
+)
 from modules.billing.domain.plan import InvalidPlanError
 from modules.billing.domain.subscription import InvalidSubscriptionError
 from modules.billing.infrastructure.asaas_gateway import AsaasGateway
@@ -175,9 +179,19 @@ def start_checkout(
     use_case: ClientSubscriptionUseCase = Depends(get_client_use_case),
 ):
     with _http_errors():
-        url = use_case.start_checkout(
-            principal.tenant_id, payload.plan_id, payload.billing_name, payload.billing_cpf_cnpj, payload.billing_email
+        billing = BillingDetails(
+            name=payload.billing_name,
+            cpf_cnpj=payload.billing_cpf_cnpj,
+            email=payload.billing_email,
+            phone=payload.billing_phone,
+            postal_code=payload.billing_postal_code,
+            address=payload.billing_address,
+            address_number=payload.billing_address_number,
+            complement=payload.billing_complement,
+            province=payload.billing_province,
+            city=payload.billing_city,
         )
+        url = use_case.start_checkout(principal.tenant_id, payload.plan_id, billing)
     return CheckoutResponse(checkout_url=url)
 
 
