@@ -106,18 +106,58 @@ class MetaGraphApiGateway:
             },
         )
 
-    def send_template(self, phone_number_id: str, access_token: str, to: str, name: str, language: str) -> None:
+    def send_template(
+        self,
+        phone_number_id: str,
+        access_token: str,
+        to: str,
+        name: str,
+        language: str,
+        components: list[dict] | None = None,
+    ) -> None:
+        template: dict = {"name": name, "language": {"code": language}}
+        if components:
+            template["components"] = components
         self._request(
             "POST",
             f"{phone_number_id}/messages",
             access_token,
-            json={
-                "messaging_product": "whatsapp",
-                "to": to,
-                "type": "template",
-                "template": {"name": name, "language": {"code": language}},
-            },
+            json={"messaging_product": "whatsapp", "to": to, "type": "template", "template": template},
         )
+
+    # --- Templates da WABA (EDI-140) ---
+
+    def list_templates(self, waba_id: str, access_token: str) -> list[dict]:
+        templates: list[dict] = []
+        base_params = {
+            "fields": "id,name,language,status,category,components,rejected_reason",
+            "limit": 100,
+        }
+        after: str | None = None
+        for _ in range(20):  # até 2.000 templates; a Meta limita bem antes disso
+            page_params = dict(base_params)
+            if after:
+                page_params["after"] = after
+            data = self._request("GET", f"{waba_id}/message_templates", access_token, params=page_params)
+            templates.extend(data.get("data") or [])
+            paging = data.get("paging") or {}
+            after = (paging.get("cursors") or {}).get("after")
+            if not paging.get("next") or not after:
+                break
+        return templates
+
+    def create_template(
+        self, waba_id: str, access_token: str, name: str, language: str, category: str, components: list[dict]
+    ) -> dict:
+        return self._request(
+            "POST",
+            f"{waba_id}/message_templates",
+            access_token,
+            json={"name": name, "language": language, "category": category, "components": components},
+        )
+
+    def delete_template(self, waba_id: str, access_token: str, name: str) -> None:
+        self._request("DELETE", f"{waba_id}/message_templates", access_token, params={"name": name})
 
     def mark_read_with_typing(self, phone_number_id: str, access_token: str, message_id: str) -> None:
         """Marca como lida e mostra "digitando..." (some sozinho na resposta ou após ~25s)."""

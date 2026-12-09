@@ -187,6 +187,12 @@ class ConversationGuardUseCase:
     def claim_pending_context(self, conversation: Conversation) -> list[ConversationMessage]:
         return self._log.claim_pending_context(conversation.tenant_id, conversation.base_thread_id)
 
+    def record_template_message(self, conversation: Conversation, text: str) -> None:
+        """EDI-140: mensagem enviada por template (lembrete, confirmação…). Fica como
+        contexto pendente para a IA saber o que foi enviado quando o contato responder;
+        `source=template` não conta no anti-loop nem dispara pausa humana."""
+        self._save(conversation, "ai", "template", text, pending=True)
+
     def record_ai_reply(self, conversation: Conversation, text: str) -> None:
         """Resposta da IA ao reassumir: as mensagens do lead já estão gravadas."""
         self._save(conversation, "ai", "ai", text, pending=False)

@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 VALID_ROLES = ("human", "ai")
-VALID_SOURCES = ("lead", "ai", "external", "human")
-_SOURCES_BY_ROLE = {"human": ("lead",), "ai": ("ai", "external", "human")}
+VALID_SOURCES = ("lead", "ai", "external", "human", "template")
+_SOURCES_BY_ROLE = {"human": ("lead",), "ai": ("ai", "external", "human", "template")}
 
 
 @dataclass

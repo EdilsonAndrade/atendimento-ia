@@ -32,6 +32,11 @@ from app.api.v1.endpoints.billing import (
 from app.api.v1.webhooks.asaas import router as asaas_webhook_router
 from app.api.v1.endpoints.client_whatsapp_qr import router as client_whatsapp_qr_router
 from app.api.v1.endpoints.client_whatsapp_official import router as client_whatsapp_official_router
+from app.api.v1.endpoints.whatsapp_templates import (
+    admin_router as whatsapp_templates_admin_router,
+    admin_suggestions_router as whatsapp_template_suggestions_admin_router,
+    client_router as whatsapp_templates_client_router,
+)
 from app.api.v1.webhooks.whatsapp_meta import router as whatsapp_meta_router
 from app.api.v1.endpoints.conversation_control import (
     admin_router as conversation_control_admin_router,
@@ -211,6 +216,9 @@ app.include_router(
     client_whatsapp_official_router,
     prefix="/api/v1"
 )
+app.include_router(whatsapp_templates_client_router, prefix="/api/v1")
+app.include_router(whatsapp_templates_admin_router, prefix="/api/v1")
+app.include_router(whatsapp_template_suggestions_admin_router, prefix="/api/v1")
 app.include_router(
     whatsapp_meta_router,
     prefix="/api/v1",
