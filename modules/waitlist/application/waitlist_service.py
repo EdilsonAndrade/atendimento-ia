@@ -133,7 +133,7 @@ class Messaging:
 
     def to_client(self, tenant_id: str, phone: str | None, email: str | None, whatsapp_key: str,
                   values: dict, email_subject_key: str | None = None, email_body_key: str | None = None,
-                  meta_template: str | None = None) -> tuple[str, bool]:
+                  meta_template: str | None = None, meta_language: str | None = None) -> tuple[str, bool]:
         """Manda ao cliente: WhatsApp se houver telefone; senão (ou se falhar) e-mail.
         Devolve (canal, transitório)."""
         settings = self.settings_for(tenant_id)
@@ -142,7 +142,10 @@ class Messaging:
         if phone and self.opt_out.is_opted_out(tenant_id, phone):
             return REQUEST_CHANNEL_NONE, False
         if phone:
-            wa_settings = PresenceSettings(**{**settings.as_dict(), "meta_template_name": meta_template})
+            wa_settings = PresenceSettings(**{
+                **settings.as_dict(), "meta_template_name": meta_template,
+                "meta_template_language": meta_language or settings.meta_template_language,
+            })
             result = self.whatsapp.send(
                 SimpleNamespace(tenant_id=tenant_id), phone, render(self.texts.get(whatsapp_key), **values),
                 [values["nome"], values["data"], values["hora"]], wa_settings,

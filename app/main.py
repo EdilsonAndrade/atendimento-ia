@@ -42,6 +42,12 @@ from app.api.v1.endpoints.presence import (
     admin_router as presence_admin_router,
     public_router as presence_public_router,
 )
+from app.api.v1.endpoints.lead_recovery import admin_router as recovery_admin_router
+from app.api.v1.endpoints.return_reminder import admin_router as return_admin_router
+from app.api.v1.endpoints.results_panel import (
+    admin_router as results_admin_router,
+    client_router as results_client_router,
+)
 from app.api.v1.endpoints.waitlist import (
     admin_router as waitlist_admin_router,
     public_router as waitlist_public_router,
@@ -248,6 +254,10 @@ app.include_router(presence_public_router, prefix="/api/v1")
 app.include_router(presence_admin_router, prefix="/api/v1")
 app.include_router(waitlist_public_router, prefix="/api/v1")  # D2
 app.include_router(waitlist_admin_router, prefix="/api/v1")
+app.include_router(recovery_admin_router, prefix="/api/v1")  # D3
+app.include_router(return_admin_router, prefix="/api/v1")  # D4
+app.include_router(results_client_router, prefix="/api/v1")  # D5
+app.include_router(results_admin_router, prefix="/api/v1")
 
 
 # Acopla todas as rotas centralizadas do roteador v1

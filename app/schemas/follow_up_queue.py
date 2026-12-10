@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-VALID_STATUSES = ("pendente", "aprovado", "enviado", "descartado", "opt_out")
+VALID_STATUSES = ("pendente", "aprovado", "enviado", "descartado", "opt_out", "encerrado")
 VALID_OUTCOMES = ("fechado", "pensando", "sem_resposta", "recusado", "em_andamento")
 
 

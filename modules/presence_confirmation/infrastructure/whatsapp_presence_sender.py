@@ -38,7 +38,11 @@ def _utcnow() -> datetime:
 
 
 class ConversationContextStore:
-    """Grava/apaga o pedido de confirmação como contexto pendente da conversa."""
+    """Grava/apaga o pedido de confirmação como contexto pendente da conversa.
+    `source`: `presence` (D1/D2) ou `recovery` (D3)."""
+
+    def __init__(self, source: str = "presence"):
+        self._source = source
 
     def _connect(self):
         return psycopg.connect(DB_URI, autocommit=True, prepare_threshold=0)
@@ -65,22 +69,23 @@ class ConversationContextStore:
                     (base_thread_id,),
                 )
                 row = cur.fetchone()
-                active_thread_id = row[0] if row else f"{base_thread_id}#presence"
+                active_thread_id = row[0] if row else f"{base_thread_id}#{self._source}"
                 cur.execute(
                     """
                     INSERT INTO conversation_messages
                         (tenant_id, base_thread_id, active_thread_id, role, content, source, pending_context)
-                    VALUES (%s, %s, %s, 'ai', %s, 'presence', TRUE)
+                    VALUES (%s, %s, %s, 'ai', %s, %s, TRUE)
                     RETURNING id
                     """,
-                    (tenant_id, base_thread_id, active_thread_id, text),
+                    (tenant_id, base_thread_id, active_thread_id, text, self._source),
                 )
                 return cur.fetchone()[0]
 
     def remove(self, message_id: int) -> None:
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute("DELETE FROM conversation_messages WHERE id = %s AND source = 'presence'", (message_id,))
+                cur.execute("DELETE FROM conversation_messages WHERE id = %s AND source = %s",
+                            (message_id, self._source))
 
 
 class TenantWhatsAppChannels:

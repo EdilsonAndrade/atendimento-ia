@@ -139,12 +139,12 @@ class ConversationGuardUseCase:
         now = self._now()
         if origin is None:
             # Eco de resposta da IA ou do pedido de confirmação de presença enviado pelo
-            # robô (D1, source "presence") — nenhum dos dois é humano assumindo a conversa.
+            # robô (D1 "presence", D3 "recovery", D4 "retorno") — nenhum dos dois é humano assumindo a conversa.
             is_ai_echo = bool(text) and any(
                 self._log.exists_with_content_since(
                     conversation.tenant_id, conversation.base_thread_id, source, text, now - AI_ECHO_WINDOW
                 )
-                for source in ("ai", "presence")
+                for source in ("ai", "presence", "recovery", "retorno")
             )
             origin = classify_evolution_from_me(device_source, is_ai_echo)
 
