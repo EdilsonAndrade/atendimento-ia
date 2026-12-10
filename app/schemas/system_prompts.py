@@ -13,6 +13,7 @@ SystemPromptKey = Literal[
     "booking_integrity_rule",
     "past_date_awareness_rule",
     "booking_invite_rule",
+    "no_deferred_reply_rule",
 ]
 
 
