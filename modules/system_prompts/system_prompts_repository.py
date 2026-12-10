@@ -8,7 +8,7 @@ class SystemPromptsRepository:
     Diferente de `modules/prompt_manager` (prompts POR TENANT, com N:N de
     guardrails), aqui o conjunto de linhas é fixo — os `prompt_key`s
     semeados pelas migrations `0010_system_prompts`, `0012_past_date_awareness_rule`
-    e `0017_booking_invite_rule`
+    `0017_booking_invite_rule` e `0020_no_deferred_reply`
     — e o versionamento é
     apenas de 2 níveis (`current_version`/`last_version`), sem histórico
     além disso. Não há endpoint de criação/exclusão de linha.
