@@ -9,6 +9,11 @@ from typing import Protocol
 from infrastructure.connection import DB_URI, get_db_connection
 from modules.ia.agent_graph import get_compiled_graph, invoke_graph_limited
 from modules.ia.thread_session import resolve_active_thread_id
+from modules.billing.application.check_subscription_access import CheckSubscriptionAccessUseCase
+from modules.billing.infrastructure.postgres_billing_repositories import (
+    PostgresConversationCounter,
+    PostgresSubscriptionRepository,
+)
 from modules.tenant_limits.application.check_tenant_limit import CheckTenantLimitUseCase
 from modules.tenant_limits.application.notify_usage_milestones import NotifyUsageMilestonesUseCase
 from modules.tenant_limits.infrastructure.postgres_global_recipients import PostgresGlobalRecipients
@@ -63,6 +68,12 @@ except Exception as e:
 _tenant_limit_config = PostgresTenantLimitConfig()
 _usage_counter = PostgresUsageCounter()
 check_tenant_limit_use_case = CheckTenantLimitUseCase(_tenant_limit_config, _usage_counter)
+
+# EDI-139: assinatura do plano (teste grátis, pagamento em dia) — mesma regra de
+# "antes de qualquer LLM" do limite mensal; tenants sem assinatura não são afetados.
+check_subscription_access_use_case = CheckSubscriptionAccessUseCase(
+    PostgresSubscriptionRepository(), PostgresConversationCounter()
+)
 notify_usage_milestones_use_case = NotifyUsageMilestonesUseCase(
     _tenant_limit_config,
     _usage_counter,
@@ -270,7 +281,9 @@ async def processar_mensagem_e_responder(
         # EDI-63: checa o limite mensal ANTES de qualquer LLM (nem o "digitando..."
         # chega a aparecer) — uma mensagem bloqueada não gera nenhuma chamada de LLM
         # nem resposta ao cliente final.
-        bloqueado_por_limite = await asyncio.to_thread(check_tenant_limit_use_case.execute, tenant_id, conversation_key)
+        bloqueado_por_limite = await asyncio.to_thread(
+            check_tenant_limit_use_case.execute, tenant_id, conversation_key
+        ) or await asyncio.to_thread(check_subscription_access_use_case.execute, tenant_id, conversation_key)
         if bloqueado_por_limite:
             return
 

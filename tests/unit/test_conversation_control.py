@@ -234,6 +234,15 @@ def test_mensagem_externa_so_e_salva_com_a_flag(env):
     assert [(r["message"].source, r["pending"]) for r in log.rows] == [("external", True)]
 
 
+def test_template_enviado_vira_contexto_sem_pausar_nem_contar_no_anti_loop(env):
+    """EDI-140: mensagem de template fica pendente para a IA e não é resposta da IA."""
+    _, _, paused, log, _, guard = env
+    guard.record_template_message(CONVERSATION, "Olá, Maria! Sua consulta é amanhã.")
+    assert [(r["message"].role, r["message"].source, r["pending"]) for r in log.rows] == [("ai", "template", True)]
+    assert paused.get("t1", CONVERSATION.phone) is None
+    assert log.count_since("t1", CONVERSATION.base_thread_id, "ai", datetime.min.replace(tzinfo=timezone.utc)) == 0
+
+
 # --- anti-loop e opt-out -----------------------------------------------------
 
 

@@ -171,6 +171,15 @@ _FALLBACK_PRESENCE_TEXTS = {
         "Never mention prices or discounts.\n"
     ),
 }
+_FALLBACK_NO_DEFERRED_REPLY_RULE = (
+    "NO DEFERRED REPLY RULE (CRITICAL): You only speak when the customer sends a message — you can "
+    "NEVER send a second message later on your own. So NEVER promise to come back with something "
+    "(e.g. 'só um instante', 'já te passo', 'vou verificar e te retorno', 'aguarde'). Deliver the "
+    "complete answer in THIS message: use the information already in your context or call the "
+    "available tool now and answer with its result. If the information is not available, say so "
+    "clearly in this same message and offer the next step (e.g. talk to the team) instead of "
+    "promising a later reply.\n"
+)
 
 # D3 (recuperação de quem não agendou): cópia do que a migration 0020_lead_recovery grava.
 _FALLBACK_RECOVERY_TEXTS = {
@@ -254,6 +263,12 @@ def carregar_booking_invite_rule() -> str:
     """Regra do convite de agenda por e-mail ao cliente final (spec 020,
     migration 0017_booking_invite_rule)."""
     return _carregar_com_fallback("booking_invite_rule", _FALLBACK_BOOKING_INVITE_RULE)
+
+
+def carregar_no_deferred_reply_rule() -> str:
+    """Não prometer resposta para depois: o atendimento é pergunta → resposta
+    (migration 0020_no_deferred_reply)."""
+    return _carregar_com_fallback("no_deferred_reply_rule", _FALLBACK_NO_DEFERRED_REPLY_RULE)
 
 
 def carregar_routing_agent_prompt(previous_turn_intent: str) -> str:
