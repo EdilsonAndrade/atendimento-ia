@@ -31,7 +31,13 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "0018_presence_confirm"
-down_revision: Union[str, None] = "0017_booking_invite_rule"
+# A main seguiu com 0018_billing..0021_whatsapp_templates enquanto a série D1-D5
+# estava em revisão. Esta migration entra DEPOIS da cabeça da main, senão o
+# alembic fica com duas heads e o `upgrade head` do docker-entrypoint.sh falha —
+# o container nem sobe. O prefixo 0018 do arquivo é histórico; a ordem real vem
+# daqui. O id da revisão não muda, para não quebrar o down_revision de
+# 0019_waitlist (D2) e dos demais da série.
+down_revision: Union[str, None] = "0021_whatsapp_templates"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

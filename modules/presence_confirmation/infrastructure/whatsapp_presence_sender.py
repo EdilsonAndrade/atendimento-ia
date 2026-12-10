@@ -17,6 +17,7 @@ import httpx
 import psycopg
 
 from infrastructure.connection import DB_URI
+from modules.whatsapp_templates.domain.template import to_send_components
 from modules.presence_confirmation.application.ports import SendResult
 from modules.presence_confirmation.domain.booking import (
     META_MODE_TEMPLATE,
@@ -148,9 +149,12 @@ class WhatsAppPresenceSenderAdapter:
                 if mode == META_MODE_TEXT:
                     gateway.send_text(phone_number_id, token, phone, text)
                 elif mode == META_MODE_TEMPLATE:
+                    # O gateway recebe os componentes prontos da Meta (EDI-140);
+                    # to_send_components monta o corpo a partir das variáveis do template.
                     gateway.send_template(
                         phone_number_id, token, phone, settings.meta_template_name,
-                        settings.meta_template_language, template_params,
+                        settings.meta_template_language,
+                        to_send_components(template_params),
                     )
 
             return self._send_with_context(booking.tenant_id, base_thread_id, text, _send_meta, f"meta_{mode}")
