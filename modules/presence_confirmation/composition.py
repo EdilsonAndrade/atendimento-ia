@@ -85,6 +85,12 @@ async def _loop(interval: float) -> None:
             await asyncio.to_thread(run_cycle_once)
         except Exception as exc:  # o loop nunca morre por causa de um ciclo
             logger.error(f"[D1] Falha no ciclo de confirmação de presença: {exc}")
+        try:
+            from modules.waitlist.composition import run_waitlist_cycle_once
+
+            await asyncio.to_thread(run_waitlist_cycle_once)  # D2: fila de espera / vagas abertas
+        except Exception as exc:
+            logger.error(f"[D2] Falha no ciclo da fila de espera: {exc}")
         await asyncio.sleep(interval)
 
 

@@ -73,6 +73,7 @@ class BookingRecord:
     rescheduled_to_event_id: str | None = None
     status_changed_at: datetime | None = None
     status_thread_id: str | None = None
+    wants_earlier: bool = False
     created_at: datetime | None = None
     id: int | None = None
 

@@ -42,6 +42,10 @@ from app.api.v1.endpoints.presence import (
     admin_router as presence_admin_router,
     public_router as presence_public_router,
 )
+from app.api.v1.endpoints.waitlist import (
+    admin_router as waitlist_admin_router,
+    public_router as waitlist_public_router,
+)
 from modules.presence_confirmation.composition import start_presence_worker
 from app.api.v1.endpoints.conversation_control import (
     admin_router as conversation_control_admin_router,
@@ -242,6 +246,8 @@ app.include_router(
 # D1: confirmação de presença (links do e-mail + configuração admin)
 app.include_router(presence_public_router, prefix="/api/v1")
 app.include_router(presence_admin_router, prefix="/api/v1")
+app.include_router(waitlist_public_router, prefix="/api/v1")  # D2
+app.include_router(waitlist_admin_router, prefix="/api/v1")
 
 
 # Acopla todas as rotas centralizadas do roteador v1

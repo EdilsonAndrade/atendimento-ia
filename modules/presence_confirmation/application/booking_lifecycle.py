@@ -31,6 +31,7 @@ from modules.presence_confirmation.domain.booking import (
     PresenceSettings,
 )
 from modules.presence_confirmation.domain.link_token import (
+    ACTION_ACCEPT_SLOT,
     ACTION_CANCEL,
     ACTION_CONFIRM,
     ACTION_RESCHEDULE,
@@ -180,6 +181,8 @@ class BookingLifecycleUseCase:
             return LinkOutcome("expired")
         except InvalidLinkToken:
             return LinkOutcome("invalid")
+        if claims.action == ACTION_ACCEPT_SLOT:
+            return LinkOutcome("invalid")  # link de vaga (D2) não vale aqui: o id é de candidato
 
         booking = self._bookings.get(claims.booking_id)
         if booking is None:

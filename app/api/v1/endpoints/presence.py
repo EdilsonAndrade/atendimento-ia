@@ -48,17 +48,28 @@ _BUTTONS = {"preview_confirm": "Confirmar presença", "preview_cancel": "Cancela
 _DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo")
 
 
-def _when(booking) -> str:
+def _when(booking, timezone_name: str = "America/Sao_Paulo") -> str:
     if booking is None:
         return ""
-    local = booking.start_at.astimezone(ZoneInfo("America/Sao_Paulo"))
+    local = booking.start_at.astimezone(ZoneInfo(timezone_name))
     servico = booking.summary or "Agendamento"
     return f"{servico}: {_DIAS[local.weekday()]}, {local:%d/%m/%Y} às {local:%H:%M}"
 
 
+def _tenant_timezone(booking) -> str:
+    try:
+        settings = PostgresPresenceSettingsRepository().get(booking.tenant_id)
+        return settings.timezone if settings else "America/Sao_Paulo"
+    except Exception:
+        return "America/Sao_Paulo"
+
+
 def _page(result: str, status_code: int = 200, booking=None, token: str | None = None) -> HTMLResponse:
     title, text = _PAGES.get(result, _PAGES["invalid"])
-    detail = f"<p><strong>{html.escape(_when(booking))}</strong></p>" if booking is not None else ""
+    detail = (
+        f"<p><strong>{html.escape(_when(booking, _tenant_timezone(booking)))}</strong></p>"
+        if booking is not None else ""
+    )
     form = ""
     if result in _BUTTONS and token:
         # POST para a mesma rota: só o clique da pessoa muda o agendamento (filtros de

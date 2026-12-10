@@ -31,11 +31,13 @@ from prompts.system_prompt_loader import (
     carregar_no_deferred_reply_rule,
     carregar_presence_confirmation_rule,
     carregar_routing_agent_prompt,
+    carregar_waitlist_rule,
 )
 from modules.agendamento.tools.google_calendario.agenda_tool import build_agendar_tool
 from modules.agendamento.tools.google_calendario.consulta_agenda_tool import build_consulta_tool
 from modules.agendamento.tools.google_calendario.delete_agenda_tool import build_delete_tool
 from modules.agendamento.tools.google_calendario.presenca_tool import build_presenca_tool
+from modules.agendamento.tools.google_calendario.waitlist_tool import build_waitlist_tools
 from modules.google_calendar.google_calendar_service import GoogleCalendarService
 from modules.tenant.tenant_service import TenantService
 from util.ai_helpers import sanitize_for_openai_strict_format  # COMENTÁRIO: Importa a função de higienização de histórico
@@ -301,7 +303,30 @@ def get_tenant_tools(
                 timezone_name=presence.timezone,
             )
         )
+    # D2: fila de espera e encaixe automático (só com o tenant ligado).
+    waitlist = _waitlist_use_case(tenant_id, booking_lifecycle)
+    if waitlist is not None:
+        tools.extend(
+            build_waitlist_tools(
+                tenant_id, waitlist,
+                customer_profile=customer_profile, base_thread_id=base_thread_id,
+                timezone_name=presence.timezone if presence is not None else "America/Sao_Paulo",
+            )
+        )
     return tools
+
+
+def _waitlist_use_case(tenant_id: str, booking_lifecycle):
+    """Caso de uso da fila (D2) se o tenant ligou; senão None. Falha de banco = desligada."""
+    if booking_lifecycle is None:
+        return None
+    try:
+        from modules.waitlist.composition import build_waitlist_use_case, waitlist_enabled
+
+        return build_waitlist_use_case() if waitlist_enabled(tenant_id) else None
+    except Exception as e:
+        print(f" -> [WAITLIST_FAIL] tenant_id={tenant_id} erro={e}")
+        return None
 
 
 def _booking_lifecycle():
@@ -640,6 +665,8 @@ def operational_node(state: AgentState, config: RunnableConfig):
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_invite_rule()}"
     if any(getattr(t, "name", "") == "confirmar_presenca" for t in all_active_tools):
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_presence_confirmation_rule()}"
+    if any(getattr(t, "name", "") == "aceitar_vaga" for t in all_active_tools):
+        system_prompt_str = f"{system_prompt_str}\n\n{carregar_waitlist_rule()}"
 
     # Injeta dados de contato já vistos na sessão para evitar perguntas repetidas.
     profile = extract_customer_profile(state["messages"])

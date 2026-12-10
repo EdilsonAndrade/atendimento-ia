@@ -1,4 +1,4 @@
-"""Um ciclo do robô de confirmação de presença (D1) — roda, processa, termina.
+"""Um ciclo do robô de confirmação de presença (D1) e da fila de espera (D2) — roda, processa, termina.
 
 A API já roda o mesmo ciclo em loop (ver modules/presence_confirmation/composition.py).
 Este script serve para forçar um ciclo na hora (teste) ou para agendar por cron.
@@ -11,6 +11,7 @@ import logging
 
 from app.core.observability import init_observability, shutdown_observability, start_observability_flush
 from modules.presence_confirmation.composition import run_cycle_once
+from modules.waitlist.composition import run_waitlist_cycle_once
 
 logging.basicConfig(level=logging.INFO)
 
@@ -19,7 +20,10 @@ async def _main() -> None:
     init_observability()
     start_observability_flush()
     try:
-        print(json.dumps(await asyncio.to_thread(run_cycle_once)))
+        print(json.dumps({
+            "presence": await asyncio.to_thread(run_cycle_once),
+            "waitlist": await asyncio.to_thread(run_waitlist_cycle_once),  # D2
+        }))
     finally:
         await shutdown_observability()
 

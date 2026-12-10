@@ -141,6 +141,22 @@ class FakeBookingRepository:
             r.last_request_at = previous_last_request_at
             return True
 
+    def list_freed(self, tenant_ids, since, min_start):
+        return [copy.copy(r) for r in self.rows.values() if r.tenant_id in tenant_ids
+                and r.status in ("cancelado", "remarcado") and r.status_changed_at and r.status_changed_at >= since
+                and r.start_at > min_start]
+
+    def list_wants_earlier(self, tenant_id, after_start):
+        return sorted((copy.copy(r) for r in self.rows.values() if r.tenant_id == tenant_id and r.wants_earlier
+                       and r.status in ("agendado", "confirmado") and r.start_at > after_start), key=lambda r: r.id)
+
+    def set_wants_earlier(self, booking_id):
+        self.rows[booking_id].wants_earlier = True
+
+    def list_no_shows(self, tenant_ids, min_start):
+        return [copy.copy(r) for r in self.rows.values() if r.tenant_id in tenant_ids
+                and r.status == "nao_confirmou" and r.start_at > min_start]
+
     def change_status(self, booking_id, from_statuses, to_status, now, clear_link_nonce=False,
                       expected_link_nonce=None, rescheduled_to_event_id=None, thread_id=None):
         with self._lock:

@@ -181,6 +181,23 @@ _FALLBACK_NO_DEFERRED_REPLY_RULE = (
     "promising a later reply.\n"
 )
 
+# D2 (fila de espera e encaixe): cópia do que a migration 0019_waitlist grava.
+_FALLBACK_WAITLIST_TEXTS = {
+    'waitlist_offer_whatsapp': 'Olá, {nome}! Abriu uma vaga para {servico} {empresa_trecho}em {data} às {hora}. Quer ficar com ela? Responda SIM nos próximos {minutos} minutos. A vaga fica com quem confirmar primeiro.',
+    'waitlist_offer_earlier_whatsapp': 'Olá, {nome}! Abriu uma vaga antes do seu horário: {servico} {empresa_trecho}em {data} às {hora}. Quer adiantar? Responda SIM nos próximos {minutos} minutos e trocamos o seu horário. A vaga fica com quem confirmar primeiro.',
+    'waitlist_filled_email_subject': 'A vaga de {data} às {hora} já foi preenchida',
+    'waitlist_no_show_released_email_subject': 'Seu horário de {data} às {hora} foi liberado',
+    'waitlist_offer_email_subject': 'Abriu uma vaga: {servico} em {data} às {hora}',
+    'waitlist_offer_email_body': 'Olá, {nome}!\n\nAbriu uma vaga para {servico} {empresa_trecho}em {data} às {hora}.\n\nPara ficar com ela, acesse o link e confirme nos próximos {minutos} minutos:\n{link_aceitar}\n\nA vaga fica com quem confirmar primeiro.',
+    'waitlist_filled': 'Oi, {nome}! A vaga de {data} às {hora} já foi preenchida. Assim que abrir outra, a gente te avisa.',
+    'waitlist_no_show_released': 'Olá, {nome}. Como não recebemos a confirmação, liberamos o seu horário de {servico} em {data} às {hora}. Se quiser marcar de novo, é só responder esta mensagem.',
+    'waitlist_filled_reception_subject': 'Encaixe feito: {nome} em {data} às {hora}',
+    'waitlist_filled_reception_body': 'A vaga de {servico} em {data} às {hora} foi preenchida automaticamente.\n\nCliente: {nome}\nTelefone: {telefone}\nE-mail: {email}\nOrigem: {origem}\n',
+    'waitlist_unfilled_reception_subject': 'Vaga não preenchida: {data} às {hora}',
+    'waitlist_unfilled_reception_body': 'A vaga de {servico} em {data} às {hora} continua livre.\nMotivo: {motivo}\n',
+    'waitlist_rule': "WAITLIST RULE (CRITICAL):\n- When `consultar_agenda` shows no free time on the day or period the customer wants, offer to put the customer on the waiting list. If they accept, call `entrar_fila_espera` with the service and the desired date range (and period: manha, tarde or noite, if they said one).\n- If the customer asks to leave the waiting list, call `sair_fila_espera`.\n- After booking an appointment that is more than 2 days away, ask if the customer wants to be told if an earlier time opens up. If they say yes, call `avisar_se_abrir_antes`.\n- If one of your previous messages offered an open slot and the customer accepts (e.g. 'sim', 'quero'), call `aceitar_vaga`. Only say the slot is theirs if the tool result says so; if the tool says the slot was already taken, tell them kindly.\nNever mention prices or discounts.\n",
+}
+
 # Casa apenas placeholders simples do tipo {nome_da_chave} — mesma técnica de
 # `prompts/load_prompt.py`: um placeholder desconhecido (ex.: um exemplo JSON
 # colado pelo admin) fica intacto no texto em vez de estourar KeyError.
@@ -266,11 +283,17 @@ def carregar_past_date_awareness_rule(data_hoje_iso: str) -> str:
 
 
 def carregar_presence_text(prompt_key: str) -> str:
-    """Textos da confirmação de presença (D1, migration 0018_presence_confirm)."""
-    if prompt_key not in _FALLBACK_PRESENCE_TEXTS:
+    """Textos da confirmação de presença (D1, migration 0018_presence_confirm) e da
+    fila de espera (D2, migration 0019_waitlist)."""
+    fallbacks = {**_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_WAITLIST_TEXTS}
+    if prompt_key not in fallbacks:
         raise KeyError(prompt_key)
-    return _carregar_com_fallback(prompt_key, _FALLBACK_PRESENCE_TEXTS[prompt_key])
+    return _carregar_com_fallback(prompt_key, fallbacks[prompt_key])
 
 
 def carregar_presence_confirmation_rule() -> str:
     return carregar_presence_text("presence_confirmation_rule")
+
+
+def carregar_waitlist_rule() -> str:
+    return carregar_presence_text("waitlist_rule")
