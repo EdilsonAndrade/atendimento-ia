@@ -130,6 +130,47 @@ _FALLBACK_BOOKING_INVITE_RULE = (
     "the event will be removed from their calendar.\n"
 )
 
+# D1 (confirmação de presença): textos das mensagens e regra do agente — cópia do
+# que a migration 0018_presence_confirm grava em `system_prompts`.
+_FALLBACK_PRESENCE_TEXTS = {
+    "presence_whatsapp_request": (
+        "Olá, {nome}! Passando para lembrar do seu horário de {servico} {empresa_trecho}"
+        "em {data} às {hora}. Você confirma sua presença? Responda SIM para confirmar, "
+        "ou me diga se precisa remarcar ou cancelar."
+    ),
+    "presence_whatsapp_retry": (
+        "Oi, {nome}! Ainda não recebemos sua confirmação para {servico} em {data} às {hora}. "
+        "Você consegue vir? Responda SIM para confirmar, ou me diga se prefere remarcar ou cancelar."
+    ),
+    "presence_email_subject": "Confirme seu horário: {servico} em {data} às {hora}",
+    "presence_email_body": (
+        "Olá, {nome}!\n\n"
+        "Seu horário de {servico} {empresa_trecho}está marcado para {data} às {hora}.\n\n"
+        "Confirmo minha presença:\n{link_confirmar}\n\n"
+        "Preciso remarcar:\n{link_remarcar}\n\n"
+        "Quero cancelar:\n{link_cancelar}\n\n"
+        "Os links valem até o horário marcado e podem ser usados uma vez."
+    ),
+    "presence_no_show_subject": "Cliente não confirmou presença: {nome} em {data} às {hora}",
+    "presence_no_show_body": (
+        "O cliente abaixo não respondeu ao pedido de confirmação de presença.\n\n"
+        "Nome: {nome}\nServiço: {servico}\nHorário: {data} às {hora}\n"
+        "Telefone: {telefone}\nE-mail: {email}\n\n"
+        "O agendamento continua na agenda; nada foi cancelado automaticamente."
+    ),
+    "presence_confirmation_rule": (
+        "PRESENCE CONFIRMATION RULE (CRITICAL): If one of your previous messages asked the customer to "
+        "confirm their presence at an appointment, interpret the customer's reply:\n"
+        "- The customer confirms (e.g. 'sim', 'confirmo', 'vou sim', 'ok'): call the `confirmar_presenca` "
+        "tool and then thank the customer briefly. Only say the presence is confirmed if the tool result "
+        "says so.\n"
+        "- The customer wants to cancel (e.g. 'cancela', 'não vou poder'): find the appointment with "
+        "`consultar_agenda` and cancel it with `cancelar_evento_google`, following the cancellation rules.\n"
+        "- The customer wants another date or time (e.g. 'pode ser outro dia?', 'quero mudar pra sexta'): "
+        "follow the normal rescheduling flow (check availability, book the new time, cancel the old one).\n"
+        "Never mention prices or discounts.\n"
+    ),
+}
 _FALLBACK_NO_DEFERRED_REPLY_RULE = (
     "NO DEFERRED REPLY RULE (CRITICAL): You only speak when the customer sends a message — you can "
     "NEVER send a second message later on your own. So NEVER promise to come back with something "
@@ -222,3 +263,14 @@ def carregar_past_date_awareness_rule(data_hoje_iso: str) -> str:
     migrations/versions/0012_past_date_awareness_rule.py)."""
     template = _carregar_com_fallback("past_date_awareness_rule", _FALLBACK_PAST_DATE_AWARENESS_RULE)
     return _render(template, data_hoje_iso=data_hoje_iso)
+
+
+def carregar_presence_text(prompt_key: str) -> str:
+    """Textos da confirmação de presença (D1, migration 0018_presence_confirm)."""
+    if prompt_key not in _FALLBACK_PRESENCE_TEXTS:
+        raise KeyError(prompt_key)
+    return _carregar_com_fallback(prompt_key, _FALLBACK_PRESENCE_TEXTS[prompt_key])
+
+
+def carregar_presence_confirmation_rule() -> str:
+    return carregar_presence_text("presence_confirmation_rule")

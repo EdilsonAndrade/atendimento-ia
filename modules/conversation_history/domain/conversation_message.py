@@ -4,14 +4,15 @@ Framework-free (Princípio III) — nenhuma dependência de FastAPI/psycopg/Lang
 
 `role` é o lado da conversa (`human` = contato, `ai` = número da empresa) e
 `source` quem de fato escreveu (EDI-134): `lead`, `ai` (a IA), `external`
-(disparo/outro app no mesmo número) ou `human` (atendente pelo celular).
+(disparo/outro app no mesmo número), `human` (atendente pelo celular) ou
+`presence` (pedido de confirmação de presença enviado pelo robô, D1).
 """
 from dataclasses import dataclass, field
 from datetime import datetime
 
 VALID_ROLES = ("human", "ai")
-VALID_SOURCES = ("lead", "ai", "external", "human", "template")
-_SOURCES_BY_ROLE = {"human": ("lead",), "ai": ("ai", "external", "human", "template")}
+VALID_SOURCES = ("lead", "ai", "external", "human", "presence", "template")
+_SOURCES_BY_ROLE = {"human": ("lead",), "ai": ("ai", "external", "human", "presence", "template")}
 
 
 @dataclass

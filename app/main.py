@@ -38,6 +38,11 @@ from app.api.v1.endpoints.whatsapp_templates import (
     client_router as whatsapp_templates_client_router,
 )
 from app.api.v1.webhooks.whatsapp_meta import router as whatsapp_meta_router
+from app.api.v1.endpoints.presence import (
+    admin_router as presence_admin_router,
+    public_router as presence_public_router,
+)
+from modules.presence_confirmation.composition import start_presence_worker
 from app.api.v1.endpoints.conversation_control import (
     admin_router as conversation_control_admin_router,
     client_router as conversation_control_client_router,
@@ -234,6 +239,11 @@ app.include_router(
 )
 
 
+# D1: confirmação de presença (links do e-mail + configuração admin)
+app.include_router(presence_public_router, prefix="/api/v1")
+app.include_router(presence_admin_router, prefix="/api/v1")
+
+
 # Acopla todas as rotas centralizadas do roteador v1
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
@@ -297,6 +307,17 @@ async def start_observability_background_task() -> None:
     de flush no loop que realmente vai executá-la — ver start_observability_flush().
     """
     start_observability_flush()
+
+
+@app.on_event("startup")
+async def start_presence_confirmation_worker() -> None:
+    """D1: robô de confirmação de presença em loop dentro da API (ver
+    modules/presence_confirmation/composition.py). `async def` pelo mesmo motivo da
+    task de observabilidade: precisa do event loop do uvicorn."""
+    try:
+        start_presence_worker()
+    except Exception as e:
+        print(f"⚠️ Alerta: Falha ao iniciar o robô de confirmação de presença: {e}")
 
 
 @app.on_event("shutdown")

@@ -1,4 +1,5 @@
 # Agendamento de compromissos no Google Calendar
+from datetime import datetime
 from typing import Callable, Optional
 
 from langchain_core.tools import tool
@@ -10,6 +11,13 @@ from modules.booking_invite.application.booking_invite_service import (
     BookingInviteService,
     invite_result_text,
 )
+from modules.agendamento.tools.google_calendario.ownership import telefone_do_canal
+from modules.presence_confirmation.domain.booking import (
+    CHANNEL_SITE,
+    CHANNEL_WHATSAPP,
+    BookingRecord,
+)
+from util.time_helpers import ensure_business_timezone
 
 class CreateAppointmentInput(BaseModel):
     summary: str = Field(description="Nome do cliente e/ou tipo de atendimento")
@@ -29,9 +37,12 @@ def build_agendar_tool(
     thread_id: str = "unknown",
     invite_service: Optional[BookingInviteService] = None,
     customer_profile: Optional[dict] = None,
+    base_thread_id: Optional[str] = None,
+    booking_lifecycle=None,
 ) -> Callable:
     """
     Fábrica que injeta os serviços e o tenant_id ativo na Tool de Agendamento.
+    `booking_lifecycle` grava o agendamento na tabela local (D1, confirmação de presença).
     """
     @tool("agendar_horario", args_schema=CreateAppointmentInput)
     @safe_tool_result(
@@ -142,7 +153,15 @@ def build_agendar_tool(
             extra={"event_id": result.get("event_id"), "link": result.get("link")},
         )
 
-        # 4. Convite .ics para a agenda do cliente final (spec 020). Nunca lança.
+        # 4. Registro local do agendamento (D1). Nunca lança.
+        _registrar_agendamento_local(
+            booking_lifecycle, tenant_id, result.get("event_id"), start_time, end_time, summary,
+            cliente_nome or (customer_profile or {}).get("nome"),
+            (cliente_email or "").strip() or (customer_profile or {}).get("email"),
+            (customer_profile or {}).get("telefone"), base_thread_id, thread_id,
+        )
+
+        # 5. Convite .ics para a agenda do cliente final (spec 020). Nunca lança.
         invite = (invite_service or BookingInviteService()).send_invite(
             uid_seed=str(result["event_id"]),
             start=start_time,
@@ -163,3 +182,34 @@ def build_agendar_tool(
         )
 
     return agendar_horario
+
+
+def _registrar_agendamento_local(
+    booking_lifecycle, tenant_id, event_id, start_time, end_time, summary,
+    cliente_nome, cliente_email, telefone_informado, base_thread_id, thread_id,
+) -> None:
+    """Grava em `booking_records` (D1). Uma falha aqui nunca desfaz o agendamento."""
+    if not event_id:
+        return
+    try:
+        if booking_lifecycle is None:  # sem registro local (ex.: testes, fluxos antigos)
+            return
+        telefone_canal = telefone_do_canal(base_thread_id)
+        booking_lifecycle.on_created(
+            BookingRecord(
+                tenant_id=tenant_id,
+                google_event_id=str(event_id),
+                start_at=datetime.fromisoformat(ensure_business_timezone(start_time)),
+                end_at=datetime.fromisoformat(ensure_business_timezone(end_time)),
+                summary=summary,
+                cliente_nome=cliente_nome,
+                cliente_email=cliente_email or None,
+                # No WhatsApp o número do canal é o JID real (envio e contexto usam ele).
+                cliente_telefone=telefone_canal or telefone_informado,
+                channel=CHANNEL_WHATSAPP if telefone_canal else CHANNEL_SITE,
+                base_thread_id=base_thread_id,
+                active_thread_id=thread_id,
+            )
+        )
+    except Exception as exc:
+        print(f" -> [BOOKING_RECORD_FAIL] tenant_id={tenant_id} event_id={event_id!r} erro={exc}")
