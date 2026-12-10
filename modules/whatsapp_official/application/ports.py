@@ -69,7 +69,7 @@ class MetaGraphGateway(Protocol):
         to: str,
         name: str,
         language: str,
-        body_params: list[str] | None = None,
+        components: list[dict] | None = None,
     ) -> None:
         ...
 

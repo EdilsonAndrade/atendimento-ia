@@ -642,7 +642,12 @@ def test_meta_fora_da_janela_usa_template_ou_nao_envia():
     assert _sender(ctx, official=(gateway, "pn-1", "tok")).send(
         booking(), "5519999990001", "Olá", ["Ana", "quinta", "15:00"], tpl).sent
     gateway.send_template.assert_called_once_with(
-        "pn-1", "tok", "5519999990001", "confirmacao_presenca", "pt_BR", ["Ana", "quinta", "15:00"])
+        "pn-1", "tok", "5519999990001", "confirmacao_presenca", "pt_BR",
+        [{"type": "body", "parameters": [
+            {"type": "text", "text": "Ana"},
+            {"type": "text", "text": "quinta"},
+            {"type": "text", "text": "15:00"},
+        ]}])
     gateway.reset_mock()
     result = _sender(FakeContext(None), official=(gateway, "pn-1", "tok")).send(
         booking(), "5519999990001", "Olá", [], ON)
