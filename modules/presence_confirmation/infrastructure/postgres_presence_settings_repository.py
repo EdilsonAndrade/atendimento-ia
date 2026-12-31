@@ -1,18 +1,27 @@
-"""Adapter Postgres de `PresenceSettingsRepository` (D1) — Infrastructure layer."""
+"""Adapter Postgres de `PresenceSettingsRepository` (D1 / EDI-141) — Infrastructure layer."""
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from infrastructure.connection import DB_URI
-from modules.presence_confirmation.domain.booking import PresenceSettings
+from modules.presence_confirmation.domain.booking import PresenceSettings, Reminder
 
 _FIELDS = (
-    "enabled", "lead_hours", "retry_hours", "deadline_hours", "timezone", "quiet_start_hour",
-    "quiet_end_hour", "meta_template_name", "meta_template_language", "site_chat_url",
+    "enabled", "reminders", "no_response_followup_minutes", "no_response_deadline_minutes",
+    "no_response_action", "timezone", "quiet_start_hour", "quiet_start_minute", "quiet_end_hour",
+    "quiet_end_minute", "pre_appointment_instructions", "meta_template_name", "meta_template_language",
+    "site_chat_url",
 )
 
 
 class TenantNotFoundError(Exception):
     pass
+
+
+def _to_settings(row: dict) -> PresenceSettings:
+    data = dict(row)
+    data["reminders"] = tuple(Reminder.from_dict(r) for r in (data.get("reminders") or []))
+    return PresenceSettings(**data)
 
 
 class PostgresPresenceSettingsRepository:
@@ -27,13 +36,13 @@ class PostgresPresenceSettingsRepository:
                     (tenant_id,),
                 )
                 row = cur.fetchone()
-                return PresenceSettings(**row) if row else None
+                return _to_settings(row) if row else None
 
     def list_enabled(self) -> dict[str, PresenceSettings]:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(f"SELECT tenant_id, {', '.join(_FIELDS)} FROM tenant_presence_settings WHERE enabled")
-                return {row.pop("tenant_id"): PresenceSettings(**row) for row in cur.fetchall()}
+                return {row.pop("tenant_id"): _to_settings(row) for row in cur.fetchall()}
 
     def tenant_exists(self, tenant_id: str) -> bool:
         with self._connect() as conn:
@@ -43,6 +52,7 @@ class PostgresPresenceSettingsRepository:
 
     def save(self, tenant_id: str, settings: PresenceSettings) -> None:
         values = settings.as_dict()
+        values["reminders"] = Jsonb([r.as_dict() for r in settings.reminders])
         columns = ", ".join(_FIELDS)
         placeholders = ", ".join(["%s"] * len(_FIELDS))
         updates = ", ".join(f"{f} = EXCLUDED.{f}" for f in _FIELDS)

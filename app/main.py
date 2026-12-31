@@ -42,6 +42,10 @@ from app.api.v1.endpoints.presence import (
     admin_router as presence_admin_router,
     public_router as presence_public_router,
 )
+from app.api.v1.endpoints.appointment_confirmation import (
+    admin_router as appointment_confirmation_admin_router,
+    client_router as appointment_confirmation_client_router,
+)
 from app.api.v1.endpoints.lead_recovery import admin_router as recovery_admin_router
 from app.api.v1.endpoints.return_reminder import admin_router as return_admin_router
 from app.api.v1.endpoints.results_panel import (
@@ -52,7 +56,7 @@ from app.api.v1.endpoints.waitlist import (
     admin_router as waitlist_admin_router,
     public_router as waitlist_public_router,
 )
-from modules.presence_confirmation.composition import start_presence_worker
+from modules.presence_confirmation.composition import register_button_handler, start_presence_worker
 from app.api.v1.endpoints.conversation_control import (
     admin_router as conversation_control_admin_router,
     client_router as conversation_control_client_router,
@@ -252,6 +256,8 @@ app.include_router(
 # D1: confirmação de presença (links do e-mail + configuração admin)
 app.include_router(presence_public_router, prefix="/api/v1")
 app.include_router(presence_admin_router, prefix="/api/v1")
+app.include_router(appointment_confirmation_client_router, prefix="/api/v1")  # EDI-141
+app.include_router(appointment_confirmation_admin_router, prefix="/api/v1")
 app.include_router(waitlist_public_router, prefix="/api/v1")  # D2
 app.include_router(waitlist_admin_router, prefix="/api/v1")
 app.include_router(recovery_admin_router, prefix="/api/v1")  # D3
@@ -334,6 +340,10 @@ async def start_presence_confirmation_worker() -> None:
         start_presence_worker()
     except Exception as e:
         print(f"⚠️ Alerta: Falha ao iniciar o robô de confirmação de presença: {e}")
+    try:
+        register_button_handler()  # EDI-141: cliques Confirmar / Remarcar / Cancelar
+    except Exception as e:
+        print(f"⚠️ Alerta: Falha ao registrar os botões da confirmação de agendamento: {e}")
 
 
 @app.on_event("shutdown")

@@ -14,7 +14,6 @@ from modules.presence_confirmation.application.booking_lifecycle import BookingL
 from modules.presence_confirmation.application.ports import SendResult
 from modules.presence_confirmation.application.run_presence_cycle import RunPresenceCycleUseCase
 from modules.presence_confirmation.domain.booking import (
-    MAX_REQUESTS,
     META_MODE_TEMPLATE,
     META_MODE_TEXT,
     REQUEST_CHANNEL_EMAIL,
@@ -38,11 +37,19 @@ from modules.presence_confirmation.domain.link_token import (
 )
 from modules.presence_confirmation.domain.schedule import (
     ACTION_EXPIRE,
-    ACTION_FIRST_REQUEST,
-    ACTION_SECOND_REQUEST,
-    first_request_due,
+    ACTION_FOLLOWUP,
+    ACTION_REMINDER,
     next_action,
+    reminder_due,
 )
+
+# Nomes da D1 mantidos nos testes: 1º pedido = lembrete 0; 2º pedido = segundo aviso.
+ACTION_FIRST_REQUEST = ACTION_REMINDER
+ACTION_SECOND_REQUEST = ACTION_FOLLOWUP
+
+
+def first_request_due(b, settings):
+    return reminder_due(b, settings, 0)
 
 SP = ZoneInfo("America/Sao_Paulo")
 SECRET = "segredo-de-teste-com-mais-de-32-caracteres!!"
@@ -108,20 +115,24 @@ class FakeBookingRepository:
 
     def list_open(self, tenant_ids, now):
         return [copy.copy(r) for r in self.rows.values()
-                if r.status == STATUS_AGENDADO and r.start_at > now and r.tenant_id in tenant_ids]
+                if r.status in (STATUS_AGENDADO, "cancelamento_solicitado", "remarcacao_solicitada")
+                and r.start_at > now and r.tenant_id in tenant_ids]
 
     def list_recent(self, tenant_id, since):
         return [copy.copy(r) for r in self.rows.values() if r.tenant_id == tenant_id and (
             r.start_at >= since or (r.created_at and r.created_at >= since)
             or (r.status_changed_at and r.status_changed_at >= since))]
 
-    def claim_request(self, booking_id, expected_sent, now):
+    def claim_request(self, booking_id, expected_sent, now, reminder_index=None, followup=False):
         with self._lock:
             r = self.rows[booking_id]
             if r.status != STATUS_AGENDADO or r.confirmation_requests_sent != expected_sent:
                 return False
             r.confirmation_requests_sent += 1
             r.last_request_at = now
+            if reminder_index is not None:
+                r.reminders_sent = reminder_index + 1
+            r.followup_sent = r.followup_sent or followup
             return True
 
     def record_request(self, booking_id, channel, link_nonce=None, exhausted=False):
@@ -129,17 +140,40 @@ class FakeBookingRepository:
             r = self.rows[booking_id]
             r.last_request_channel = channel
             r.link_nonce = link_nonce or r.link_nonce
-            if exhausted:
-                r.confirmation_requests_sent = max(r.confirmation_requests_sent, MAX_REQUESTS)
 
-    def release_claim(self, booking_id, claimed_sent, previous_last_request_at):
+    def release_claim(self, booking_id, claimed_sent, previous_last_request_at,
+                      previous_reminders_sent=None, previous_followup_sent=None):
         with self._lock:
             r = self.rows[booking_id]
             if r.status != STATUS_AGENDADO or r.confirmation_requests_sent != claimed_sent:
                 return False
             r.confirmation_requests_sent -= 1
             r.last_request_at = previous_last_request_at
+            if previous_reminders_sent is not None:
+                r.reminders_sent = previous_reminders_sent
+            if previous_followup_sent is not None:
+                r.followup_sent = previous_followup_sent
             return True
+
+    def list_between(self, tenant_id, start, end, statuses=None):
+        return sorted((copy.copy(r) for r in self.rows.values() if r.tenant_id == tenant_id
+                       and start <= r.start_at < end and (not statuses or r.status in statuses)),
+                      key=lambda r: r.start_at)
+
+    def list_by_source(self, tenant_id, source, start, end):
+        return [copy.copy(r) for r in self.rows.values() if r.tenant_id == tenant_id and r.source == source
+                and start <= r.start_at < end]
+
+    def update_schedule(self, booking_id, start_at, end_at, summary, cliente_nome, cliente_telefone,
+                        cliente_email, professional):
+        r = self.rows[booking_id]
+        if r.start_at != start_at and r.status == STATUS_AGENDADO:
+            r.confirmation_requests_sent, r.reminders_sent, r.followup_sent = 0, 0, False
+            r.last_request_at = r.last_request_channel = None
+        r.start_at, r.end_at, r.summary = start_at, end_at, summary
+        r.cliente_nome, r.cliente_telefone = cliente_nome, cliente_telefone
+        r.cliente_email = cliente_email or r.cliente_email
+        r.professional = professional or r.professional
 
     def list_freed(self, tenant_ids, since, min_start):
         return [copy.copy(r) for r in self.rows.values() if r.tenant_id in tenant_ids
@@ -196,13 +230,19 @@ class FakeWhatsApp:
         self.sent = []
         self.delay = delay
 
-    def send(self, booking, phone, text, params, settings):
+    def send(self, booking, phone, text, params, settings, button_payloads=None, template_text=None):
         if self.delay:
             import time
 
             time.sleep(self.delay)
         self.sent.append((phone, text, params))
+        self.calls = getattr(self, "calls", []) + [dict(settings=settings, payloads=button_payloads,
+                                                        template_text=template_text)]
         return self.result
+
+    def reply(self, tenant_id, phone, text, buttons=None):
+        self.replies = getattr(self, "replies", []) + [(phone, text, buttons)]
+        return self.result.sent
 
 
 class FakeEmail:
@@ -225,12 +265,12 @@ class FakeOptOut:
 
 class FakeTexts:
     def get(self, key):
-        from prompts.system_prompt_loader import _FALLBACK_PRESENCE_TEXTS
+        from prompts.system_prompt_loader import _FALLBACK_APPT_CONFIRMATION_TEXTS, _FALLBACK_PRESENCE_TEXTS
 
-        return _FALLBACK_PRESENCE_TEXTS[key]
+        return {**_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS}[key]
 
 
-def make_cycle(repo, now, whatsapp=None, email=None, opt_out=None, settings=None, secret=SECRET):
+def make_cycle(repo, now, whatsapp=None, email=None, opt_out=None, settings=None, secret=SECRET, **extra):
     return RunPresenceCycleUseCase(
         bookings=repo,
         settings=settings or FakeSettings(),
@@ -243,6 +283,7 @@ def make_cycle(repo, now, whatsapp=None, email=None, opt_out=None, settings=None
         link_secret=secret,
         public_base_url="https://api.exemplo.com",
         now=lambda: now,
+        **extra,
     )
 
 
@@ -265,7 +306,7 @@ def test_pedido_que_cairia_na_madrugada_fica_para_as_8h():
 
 
 def test_nunca_envia_no_silencio():
-    b = booking(confirmation_requests_sent=1, last_request_at=sp(2026, 11, 19, 17),
+    b = booking(confirmation_requests_sent=1, reminders_sent=1, last_request_at=sp(2026, 11, 19, 17),
                 last_request_channel=REQUEST_CHANNEL_WHATSAPP, start_at=sp(2026, 11, 20, 15))
     # 2ª tentativa venceria às 21h → silêncio → 8h
     assert next_action(b, ON, sp(2026, 11, 19, 21, 30)) is None
@@ -278,11 +319,11 @@ def test_agendamento_em_cima_da_hora_nao_recebe_pedido():
 
 
 def test_segunda_tentativa_4h_depois_e_expira_3h_antes():
-    b = booking(confirmation_requests_sent=1, last_request_at=sp(2026, 11, 19, 15),
+    b = booking(confirmation_requests_sent=1, reminders_sent=1, last_request_at=sp(2026, 11, 19, 15),
                 last_request_channel=REQUEST_CHANNEL_WHATSAPP)
     assert next_action(b, ON, sp(2026, 11, 19, 18, 59)) is None
     assert next_action(b, ON, sp(2026, 11, 19, 19)) == ACTION_SECOND_REQUEST
-    b.confirmation_requests_sent = 2
+    b.confirmation_requests_sent, b.followup_sent = 2, True
     assert next_action(b, ON, sp(2026, 11, 20, 11, 59)) is None
     assert next_action(b, ON, sp(2026, 11, 20, 12)) == ACTION_EXPIRE
 
@@ -324,7 +365,7 @@ def test_ciclo_envia_uma_vez_mesmo_rodando_duas_vezes():
     phone, text, params = wa.sent[0]
     assert phone == "5519999990001"
     assert "Ana" in text and "15:00" in text and "R$" not in text
-    assert params == ["Ana", "sexta-feira, 20/11", "15:00"]
+    assert params == []  # sem template no lembrete: texto livre
     assert repo.rows[1].last_request_channel == REQUEST_CHANNEL_WHATSAPP
 
 
@@ -351,7 +392,7 @@ def test_dois_processos_concorrentes_enviam_uma_vez_so():
 
 def test_segunda_tentativa_usa_texto_de_reforco():
     repo = FakeBookingRepository()
-    repo.add(booking(confirmation_requests_sent=1, last_request_at=sp(2026, 11, 19, 15),
+    repo.add(booking(confirmation_requests_sent=1, reminders_sent=1, last_request_at=sp(2026, 11, 19, 15),
                      last_request_channel=REQUEST_CHANNEL_WHATSAPP))
     wa = FakeWhatsApp()
     make_cycle(repo, sp(2026, 11, 19, 19, 1), whatsapp=wa).execute()
@@ -721,10 +762,10 @@ def test_config_por_tenant_valida_faixas():
     from modules.presence_confirmation.domain.booking import SettingOutOfRangeError
 
     assert PresenceSettings().enabled is False
-    s = PresenceSettings().with_changes({"enabled": True, "lead_hours": 48})
-    assert s.enabled and s.lead_hours == 48
+    s = PresenceSettings().with_changes({"enabled": True, "reminders": [{"offset_minutes": 48 * 60}]})
+    assert s.enabled and s.reminders[0].offset_minutes == 48 * 60
     with pytest.raises(SettingOutOfRangeError):
-        PresenceSettings().with_changes({"retry_hours": 0})
+        PresenceSettings().with_changes({"no_response_followup_minutes": 0})
     with pytest.raises(ValueError):
         PresenceSettings().with_changes({"timezone": "Marte/Base"})
 
@@ -817,7 +858,7 @@ def test_falha_transitoria_de_smtp_tenta_de_novo_no_proximo_ciclo():
 def test_falha_transitoria_na_segunda_tentativa_preserva_o_horario_do_primeiro_pedido():
     repo = FakeBookingRepository()
     first = sp(2026, 11, 19, 15)
-    repo.add(booking(cliente_email=None, confirmation_requests_sent=1, last_request_at=first,
+    repo.add(booking(cliente_email=None, confirmation_requests_sent=1, reminders_sent=1, last_request_at=first,
                      last_request_channel=REQUEST_CHANNEL_WHATSAPP))
     wa = FakeWhatsApp(SendResult(False, "evolution: 502", transient=True))
     make_cycle(repo, sp(2026, 11, 19, 19, 5), whatsapp=wa).execute()

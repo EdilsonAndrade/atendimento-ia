@@ -41,12 +41,16 @@ def build_lifecycle_use_case(with_canceller: bool = False) -> BookingLifecycleUs
 
 
 def build_cycle_use_case() -> RunPresenceCycleUseCase:
+    from modules.presence_confirmation.application.calendar_import import ImportCalendarBookingsUseCase
     from modules.presence_confirmation.infrastructure.adapters import (
+        GoogleCalendarCanceller,
+        GoogleCalendarEventSource,
         PausedContactOptOutChecker,
         SmtpPresenceEmailSender,
         SystemPromptTextProvider,
         TenantNotificationRecipients,
         TenantServiceDirectory,
+        WhatsAppTemplateCatalog,
     )
     from modules.presence_confirmation.infrastructure.postgres_booking_repository import PostgresBookingRepository
     from modules.presence_confirmation.infrastructure.postgres_presence_settings_repository import (
@@ -54,8 +58,9 @@ def build_cycle_use_case() -> RunPresenceCycleUseCase:
     )
     from modules.presence_confirmation.infrastructure.whatsapp_presence_sender import WhatsAppPresenceSenderAdapter
 
+    bookings = PostgresBookingRepository()
     return RunPresenceCycleUseCase(
-        bookings=PostgresBookingRepository(),
+        bookings=bookings,
         settings=PostgresPresenceSettingsRepository(),
         whatsapp=WhatsAppPresenceSenderAdapter(),
         email=SmtpPresenceEmailSender(),
@@ -65,7 +70,48 @@ def build_cycle_use_case() -> RunPresenceCycleUseCase:
         tenants=TenantServiceDirectory(),
         link_secret=link_secret(),
         public_base_url=public_base_url(),
+        templates=WhatsAppTemplateCatalog(),
+        canceller=GoogleCalendarCanceller(),
+        importer=ImportCalendarBookingsUseCase(bookings, GoogleCalendarEventSource()),
     )
+
+
+def build_button_handler():
+    from modules.presence_confirmation.application.button_handler import PresenceButtonHandler
+    from modules.presence_confirmation.infrastructure.adapters import (
+        GoogleCalendarCanceller,
+        SystemPromptTextProvider,
+        TenantServiceDirectory,
+    )
+    from modules.presence_confirmation.infrastructure.postgres_booking_repository import PostgresBookingRepository
+    from modules.presence_confirmation.infrastructure.postgres_presence_settings_repository import (
+        PostgresPresenceSettingsRepository,
+    )
+    from modules.presence_confirmation.infrastructure.whatsapp_presence_sender import WhatsAppPresenceSenderAdapter
+
+    return PresenceButtonHandler(
+        bookings=PostgresBookingRepository(),
+        settings=PostgresPresenceSettingsRepository(),
+        sender=WhatsAppPresenceSenderAdapter(),
+        texts=SystemPromptTextProvider(),
+        tenants=TenantServiceDirectory(),
+        canceller=GoogleCalendarCanceller(),
+    )
+
+
+_button_handler_registered = False
+
+
+def register_button_handler() -> None:
+    """Liga os cliques `presence:*` ao roteador de botões do EDI-140 (uma vez por processo)."""
+    global _button_handler_registered
+    if _button_handler_registered:
+        return
+    from modules.whatsapp_templates.application.button_replies import button_reply_router
+
+    button_reply_router.register(build_button_handler())
+    _button_handler_registered = True
+    logger.info("[EDI-141] Handler dos botões de confirmação registrado")
 
 
 def run_cycle_once() -> dict:

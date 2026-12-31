@@ -119,3 +119,107 @@ class GoogleCalendarCanceller:
         except Exception as exc:
             logger.error(f"[D1] Falha ao cancelar pelo link (agendamento {booking.id}): {exc}")
             return False
+
+
+def _parse_google_datetime(value: str):
+    from datetime import datetime
+
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _to_calendar_event(item: dict):
+    """Item do Google (formato de `GoogleCalendarService.list_events`) → `CalendarEvent`;
+    None para dia inteiro ou evento marcado como livre (não é atendimento)."""
+    from modules.presence_confirmation.domain.calendar_import import CalendarEvent
+
+    raw_start, raw_end = item.get("start") or "", item.get("end") or ""
+    if "T" not in raw_start or not item.get("blocks_time", True):
+        return None
+    created = item.get("created")
+    private = item.get("private") or {}
+    return CalendarEvent(
+        event_id=str(item["event_id"]),
+        summary=item.get("summary") or "",
+        description=item.get("description") or "",
+        start_at=_parse_google_datetime(raw_start),
+        end_at=_parse_google_datetime(raw_end),
+        created_at=_parse_google_datetime(created) if created else None,
+        professional=private.get("profissional") or private.get("professional") or None,
+    )
+
+
+class GoogleCalendarEventSource:
+    """Eventos da agenda do tenant para o importador (EDI-141)."""
+
+    def _calendar(self, tenant_id: str):
+        from modules.google_calendar.google_calendar_service import GoogleCalendarService
+        from modules.tenant.tenant_service import TenantService
+
+        tenant = TenantService().get_tenant_by_id(tenant_id) or {}
+        calendar_id = tenant.get("google_calendar_id")
+        if not calendar_id:
+            return None, None
+        return GoogleCalendarService(service_account_path="credentials.json"), calendar_id
+
+    def list_events(self, tenant_id: str, start, end):
+        service, calendar_id = self._calendar(tenant_id)
+        if service is None:
+            return None
+        items = service.list_events(
+            calendar_id=calendar_id, start_time=start, end_time=end, tenant_id=tenant_id, thread_id="presence_import",
+        )
+        return [event for event in (_to_calendar_event(item) for item in items) if event is not None]
+
+    def fetch_event(self, tenant_id: str, event_id: str):
+        """`EVENT_GONE` só com 404/410 ou status `cancelled`; outro erro lança (não apaga nada)."""
+        from googleapiclient.errors import HttpError
+
+        from modules.google_calendar.google_calendar_service import _evento_bloqueia_horario
+        from modules.presence_confirmation.application.ports import EVENT_GONE
+
+        service, calendar_id = self._calendar(tenant_id)
+        if service is None:
+            raise RuntimeError("tenant sem agenda")
+        try:
+            item = service.service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+        except HttpError as exc:
+            if getattr(exc, "status_code", None) in (404, 410) or getattr(getattr(exc, "resp", None), "status", None) in (404, 410):
+                return EVENT_GONE
+            raise
+        if item.get("status") == "cancelled":
+            return EVENT_GONE
+        return _to_calendar_event({
+            "event_id": item.get("id"),
+            "summary": item.get("summary", ""),
+            "description": item.get("description", ""),
+            "start": (item.get("start") or {}).get("dateTime") or (item.get("start") or {}).get("date"),
+            "end": (item.get("end") or {}).get("dateTime") or (item.get("end") or {}).get("date"),
+            "private": (item.get("extendedProperties") or {}).get("private") or {},
+            "blocks_time": _evento_bloqueia_horario(item),
+            "created": item.get("created"),
+        })
+
+
+class WhatsAppTemplateCatalog:
+    """Templates aprovados do tenant (EDI-140) para os lembretes."""
+
+    def get_approved(self, tenant_id: str, name: str, language: str | None = None):
+        from modules.presence_confirmation.application.ports import TemplateInfo
+        from modules.whatsapp_templates.domain.template import body_variables
+        from modules.whatsapp_templates.infrastructure.postgres_template_repository import (
+            PostgresTemplateRepository,
+        )
+
+        for template in PostgresTemplateRepository().list_by_tenant(tenant_id):
+            if template.name != name or not template.is_approved:
+                continue
+            if language and template.language != language:
+                continue
+            return TemplateInfo(
+                name=template.name,
+                language=template.language,
+                body=template.body,
+                variable_count=len(set(body_variables(template.body))),
+                button_texts=tuple(b.text for b in template.buttons),
+            )
+        return None

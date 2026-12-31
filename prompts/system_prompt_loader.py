@@ -295,11 +295,31 @@ def carregar_past_date_awareness_rule(data_hoje_iso: str) -> str:
     return _render(template, data_hoje_iso=data_hoje_iso)
 
 
+# EDI-141 (confirmação de agendamento): respostas aos botões e vaga liberada — cópia do
+# que a migration 0023_appt_confirmation grava em `system_prompts`.
+_FALLBACK_APPT_CONFIRMATION_TEXTS = {
+    "presence_instructions_block": "\n\nOrientações para o seu atendimento: {instrucoes}",
+    "presence_button_confirmed": "Presença confirmada, {nome}! Te esperamos em {data} às {hora}.",
+    "presence_cancel_question": "Quer mesmo cancelar {servico} em {data} às {hora}?",
+    "presence_cancel_yes_button": "Sim, cancelar",
+    "presence_cancel_no_button": "Não, manter",
+    "presence_button_cancelled": "Pronto, {nome}: seu horário de {data} às {hora} foi cancelado. Quando quiser marcar outro, é só chamar aqui.",
+    "presence_button_kept": "Combinado, {nome}! Seu horário de {data} às {hora} está mantido e confirmado.",
+    "presence_cancel_failed": "Não consegui cancelar agora, {nome}. Tente de novo em instantes ou fale com a gente por aqui.",
+    "presence_button_already": "Este agendamento já foi atualizado. Se precisar de algo, é só me dizer.",
+    "presence_slot_released": "Olá, {nome}. Como não recebemos sua confirmação, liberamos o horário de {servico} em {data} às {hora}. Se ainda quiser ser atendido, responda aqui que encontramos outro horário.",
+    "presence_slot_released_email_subject": "Seu horário de {data} às {hora} foi liberado",
+    "presence_no_show_released_subject": "Vaga liberada por falta de confirmação: {nome} em {data} às {hora}",
+    "presence_no_show_released_body": "O cliente abaixo não respondeu ao pedido de confirmação e o horário foi liberado na agenda.\n\nNome: {nome}\nServiço: {servico}\nHorário: {data} às {hora}\nTelefone: {telefone}\nE-mail: {email}\n\nSe a lista de espera estiver ligada, a vaga já foi oferecida ao próximo da fila.",
+}
+
+
 def carregar_presence_text(prompt_key: str) -> str:
     """Textos da confirmação de presença (D1, migration 0018_presence_confirm) e da
     fila de espera (D2, migration 0019_waitlist)."""
     fallbacks = {
-        **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_WAITLIST_TEXTS, **_FALLBACK_RECOVERY_TEXTS, **_FALLBACK_RETURN_TEXTS,
+        **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS, **_FALLBACK_WAITLIST_TEXTS,
+        **_FALLBACK_RECOVERY_TEXTS, **_FALLBACK_RETURN_TEXTS,
     }
     if prompt_key not in fallbacks:
         raise KeyError(prompt_key)

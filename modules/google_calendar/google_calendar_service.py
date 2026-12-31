@@ -186,8 +186,16 @@ class GoogleCalendarService:
         if query:
             params["q"] = query
 
+        items = []
         try:
-            events_result = self.service.events().list(**params).execute()
+            # Pagina: agendas cheias passam de 250 eventos na janela (EDI-141).
+            while True:
+                events_result = self.service.events().list(**params).execute()
+                items.extend(events_result.get('items', []))
+                page_token = events_result.get('nextPageToken')
+                if not page_token:
+                    break
+                params["pageToken"] = page_token
         except Exception as e:
             get_logger(tenant_id=tenant_id, tenant_name=tenant_id, agent="google_calendar_api").error(
                 message=f"Google Calendar API error on events.list: {e}",
@@ -197,8 +205,6 @@ class GoogleCalendarService:
                 extra={"calendar_id": calendar_id, "has_query_filter": bool(query), "error": str(e)},
             )
             raise
-
-        items = events_result.get('items', [])
 
         result = []
         for item in items:
@@ -210,6 +216,7 @@ class GoogleCalendarService:
                 "end": item.get("end", {}).get("dateTime") or item.get("end", {}).get("date"),
                 "private": (item.get("extendedProperties") or {}).get("private") or {},
                 "blocks_time": _evento_bloqueia_horario(item),
+                "created": item.get("created"),
             })
 
         return result

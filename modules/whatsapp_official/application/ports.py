@@ -62,6 +62,12 @@ class MetaGraphGateway(Protocol):
     def send_text(self, phone_number_id: str, access_token: str, to: str, text: str) -> None:
         ...
 
+    def send_buttons(
+        self, phone_number_id: str, access_token: str, to: str, text: str, buttons: list[tuple[str, str]]
+    ) -> None:
+        """Mensagem interativa com botões de resposta (janela de 24h) — EDI-141."""
+        ...
+
     def send_template(
         self,
         phone_number_id: str,

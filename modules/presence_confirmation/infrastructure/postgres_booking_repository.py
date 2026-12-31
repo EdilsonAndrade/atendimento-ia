@@ -11,8 +11,8 @@ from psycopg.rows import dict_row
 
 from infrastructure.connection import DB_URI
 from modules.presence_confirmation.domain.booking import (
-    MAX_REQUESTS,
     STATUS_AGENDADO,
+    STATUSES_AWAITING_ACTION,
     STATUS_CANCELADO,
     STATUS_CONFIRMADO,
     STATUS_NAO_CONFIRMOU,
@@ -24,7 +24,8 @@ _COLUMNS = (
     "id, tenant_id, google_event_id, start_at, end_at, summary, cliente_nome, cliente_telefone, "
     "cliente_email, channel, base_thread_id, active_thread_id, status, confirmation_requests_sent, "
     "last_request_at, last_request_channel, link_nonce, rescheduled_from_event_id, "
-    "rescheduled_to_event_id, status_changed_at, status_thread_id, wants_earlier, created_at"
+    "rescheduled_to_event_id, status_changed_at, status_thread_id, wants_earlier, created_at, "
+    "source, professional, reminders_sent, followup_sent"
 )
 
 
@@ -43,8 +44,9 @@ class PostgresBookingRepository:
                     f"""
                     INSERT INTO booking_records (
                         tenant_id, google_event_id, start_at, end_at, summary, cliente_nome,
-                        cliente_telefone, cliente_email, channel, base_thread_id, active_thread_id
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        cliente_telefone, cliente_email, channel, base_thread_id, active_thread_id,
+                        source, professional, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()))
                     ON CONFLICT (tenant_id, google_event_id) DO NOTHING
                     RETURNING {_COLUMNS}
                     """,
@@ -52,6 +54,7 @@ class PostgresBookingRepository:
                         record.tenant_id, record.google_event_id, record.start_at, record.end_at,
                         record.summary, record.cliente_nome, record.cliente_telefone, record.cliente_email,
                         record.channel, record.base_thread_id, record.active_thread_id,
+                        record.source, record.professional, record.created_at,
                     ),
                 )
                 return _to_record(cur.fetchone())
@@ -79,11 +82,11 @@ class PostgresBookingRepository:
                 cur.execute(
                     f"""
                     SELECT {_COLUMNS} FROM booking_records
-                    WHERE status = %s AND start_at > %s AND tenant_id = ANY(%s)
+                    WHERE status = ANY(%s) AND start_at > %s AND tenant_id = ANY(%s)
                     ORDER BY start_at
                     LIMIT 2000
                     """,
-                    (STATUS_AGENDADO, now, tenant_ids),
+                    ([STATUS_AGENDADO, *STATUSES_AWAITING_ACTION], now, tenant_ids),
                 )
                 return [_to_record(r) for r in cur.fetchall()]
 
@@ -102,17 +105,27 @@ class PostgresBookingRepository:
                 )
                 return [_to_record(r) for r in cur.fetchall()]
 
-    def claim_request(self, booking_id: int, expected_sent: int, now: datetime) -> bool:
+    def claim_request(
+        self, booking_id: int, expected_sent: int, now: datetime,
+        reminder_index: int | None = None, followup: bool = False,
+    ) -> bool:
+        """Claim do envio nº expected_sent+1. Grava junto qual envio foi (lembrete `i`
+        → `reminders_sent = i+1`; segundo aviso → `followup_sent`)."""
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE booking_records
                     SET confirmation_requests_sent = confirmation_requests_sent + 1,
+                        reminders_sent = COALESCE(%s, reminders_sent),
+                        followup_sent = followup_sent OR %s,
                         last_request_at = %s, updated_at = now()
                     WHERE id = %s AND status = %s AND confirmation_requests_sent = %s
                     """,
-                    (now, booking_id, STATUS_AGENDADO, expected_sent),
+                    (
+                        None if reminder_index is None else reminder_index + 1, followup,
+                        now, booking_id, STATUS_AGENDADO, expected_sent,
+                    ),
                 )
                 return cur.rowcount == 1
 
@@ -126,12 +139,11 @@ class PostgresBookingRepository:
                     UPDATE booking_records
                     SET last_request_channel = %s,
                         link_nonce = COALESCE(%s, link_nonce),
-                        confirmation_requests_sent = CASE WHEN %s THEN GREATEST(confirmation_requests_sent, %s)
-                                                          ELSE confirmation_requests_sent END,
                         updated_at = now()
                     WHERE id = %s
                     """,
-                    (channel, link_nonce, exhausted, MAX_REQUESTS, booking_id),
+                    # `exhausted` = canal `none`: a agenda (domain/schedule.py) para de tentar.
+                    (channel, link_nonce, booking_id),
                 )
 
     def change_status(
@@ -176,19 +188,73 @@ class PostgresBookingRepository:
                     (event_id, booking_id),
                 )
 
-    def release_claim(self, booking_id: int, claimed_sent: int, previous_last_request_at: datetime | None) -> bool:
+    def release_claim(
+        self, booking_id: int, claimed_sent: int, previous_last_request_at: datetime | None,
+        previous_reminders_sent: int | None = None, previous_followup_sent: bool | None = None,
+    ) -> bool:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE booking_records
                     SET confirmation_requests_sent = confirmation_requests_sent - 1,
+                        reminders_sent = COALESCE(%s, reminders_sent),
+                        followup_sent = COALESCE(%s, followup_sent),
                         last_request_at = %s, updated_at = now()
                     WHERE id = %s AND status = %s AND confirmation_requests_sent = %s
                     """,
-                    (previous_last_request_at, booking_id, STATUS_AGENDADO, claimed_sent),
+                    (
+                        previous_reminders_sent, previous_followup_sent, previous_last_request_at,
+                        booking_id, STATUS_AGENDADO, claimed_sent,
+                    ),
                 )
                 return cur.rowcount == 1
+
+    # ------------------------------------------------------------------ EDI-141
+    def list_between(self, tenant_id: str, start: datetime, end: datetime,
+                     statuses: list[str] | None = None) -> list[BookingRecord]:
+        """Agendamentos do tenant com início em [start, end) — lista do portal/admin."""
+        where, params = "tenant_id = %s AND start_at >= %s AND start_at < %s", [tenant_id, start, end]
+        if statuses:
+            where += " AND status = ANY(%s)"
+            params.append(statuses)
+        return self._select(where, tuple(params), limit=2000)
+
+    def list_by_source(self, tenant_id: str, source: str, start: datetime, end: datetime) -> list[BookingRecord]:
+        return self._select(
+            "tenant_id = %s AND source = %s AND start_at >= %s AND start_at < %s",
+            (tenant_id, source, start, end), limit=2000,
+        )
+
+    def update_schedule(self, booking_id: int, start_at: datetime, end_at: datetime, summary: str | None,
+                        cliente_nome: str | None, cliente_telefone: str | None, cliente_email: str | None,
+                        professional: str | None) -> None:
+        """Evento importado mudou no Google. Horário novo zera a sequência de lembretes."""
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE booking_records
+                    SET confirmation_requests_sent = CASE WHEN start_at <> %(start)s AND status = %(ag)s
+                                                          THEN 0 ELSE confirmation_requests_sent END,
+                        reminders_sent = CASE WHEN start_at <> %(start)s AND status = %(ag)s
+                                              THEN 0 ELSE reminders_sent END,
+                        followup_sent = CASE WHEN start_at <> %(start)s AND status = %(ag)s
+                                             THEN false ELSE followup_sent END,
+                        last_request_at = CASE WHEN start_at <> %(start)s AND status = %(ag)s
+                                               THEN NULL ELSE last_request_at END,
+                        last_request_channel = CASE WHEN start_at <> %(start)s AND status = %(ag)s
+                                                    THEN NULL ELSE last_request_channel END,
+                        start_at = %(start)s, end_at = %(end)s, summary = %(summary)s,
+                        cliente_nome = %(nome)s, cliente_telefone = %(tel)s,
+                        cliente_email = COALESCE(%(email)s, cliente_email),
+                        professional = COALESCE(%(prof)s, professional), updated_at = now()
+                    WHERE id = %(id)s
+                    """,
+                    {"start": start_at, "end": end_at, "summary": summary, "nome": cliente_nome,
+                     "tel": cliente_telefone, "email": cliente_email, "prof": professional,
+                     "id": booking_id, "ag": STATUS_AGENDADO},
+                )
 
     # ------------------------------------------------------------------ D2
     def _select(self, where: str, params: tuple, order: str = "start_at", limit: int = 1000) -> list[BookingRecord]:

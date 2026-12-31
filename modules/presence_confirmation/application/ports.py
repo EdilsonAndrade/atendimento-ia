@@ -19,16 +19,20 @@ class BookingRepository(Protocol):
         ...
 
     def list_open(self, tenant_ids: list[str], now: datetime) -> list[BookingRecord]:
-        """Agendamentos `agendado` com início no futuro dos tenants informados."""
+        """Agendamentos `agendado` (ou aguardando o fim de Cancelar/Remarcar) com início no futuro."""
         ...
 
     def list_recent(self, tenant_id: str, since: datetime) -> list[BookingRecord]:
         """Agendamentos do tenant com início, criação ou mudança de status >= `since`."""
         ...
 
-    def claim_request(self, booking_id: int, expected_sent: int, now: datetime) -> bool:
-        """Claim atômico do pedido nº expected_sent+1: só um processo consegue
-        (UPDATE ... WHERE status='agendado' AND confirmation_requests_sent=expected_sent)."""
+    def claim_request(
+        self, booking_id: int, expected_sent: int, now: datetime,
+        reminder_index: int | None = None, followup: bool = False,
+    ) -> bool:
+        """Claim atômico do envio nº expected_sent+1: só um processo consegue
+        (UPDATE ... WHERE status='agendado' AND confirmation_requests_sent=expected_sent).
+        Grava junto qual envio foi: lembrete `reminder_index` ou o segundo aviso."""
         ...
 
     def record_request(
@@ -55,9 +59,27 @@ class BookingRepository(Protocol):
     def set_rescheduled_from(self, booking_id: int, event_id: str) -> None:
         ...
 
-    def release_claim(self, booking_id: int, claimed_sent: int, previous_last_request_at: datetime | None) -> bool:
+    def release_claim(
+        self, booking_id: int, claimed_sent: int, previous_last_request_at: datetime | None,
+        previous_reminders_sent: int | None = None, previous_followup_sent: bool | None = None,
+    ) -> bool:
         """Desfaz o claim depois de uma falha transitória de envio (o próximo ciclo tenta
         de novo). Compare-and-set: só volta se o contador ainda for `claimed_sent`."""
+        ...
+
+    # ---- EDI-141
+    def list_between(self, tenant_id: str, start: datetime, end: datetime,
+                     statuses: list[str] | None = None) -> list[BookingRecord]:
+        """Início em [start, end), opcionalmente filtrado por status interno."""
+        ...
+
+    def list_by_source(self, tenant_id: str, source: str, start: datetime, end: datetime) -> list[BookingRecord]:
+        ...
+
+    def update_schedule(self, booking_id: int, start_at: datetime, end_at: datetime, summary: str | None,
+                        cliente_nome: str | None, cliente_telefone: str | None, cliente_email: str | None,
+                        professional: str | None) -> None:
+        """Evento importado mudou no Google; horário novo zera a sequência de lembretes."""
         ...
 
     # ---- D2 (fila de espera)
@@ -101,9 +123,48 @@ class SendResult:
 
 class WhatsAppPresenceSender(Protocol):
     def send(self, booking: BookingRecord, phone: str, text: str, template_params: list[str],
-             settings: PresenceSettings) -> SendResult:
+             settings: PresenceSettings, button_payloads: list[str] | None = None,
+             template_text: str | None = None) -> SendResult:
         """Envia pelo canal do tenant (Evolution ou Meta) e grava o texto como contexto
-        pendente da conversa. Nunca lança: falha vira `SendResult(False, motivo)`."""
+        pendente da conversa. Nunca lança: falha vira `SendResult(False, motivo)`.
+        Template: `settings.meta_template_name`, `template_params` por variável e
+        `button_payloads` por botão; `template_text` = corpo renderizado (histórico)."""
+        ...
+
+    def reply(self, tenant_id: str, phone: str, text: str,
+              buttons: list[tuple[str, str]] | None = None) -> bool:
+        """Resposta na janela de 24h (cliques em botão). `buttons` = [(payload, título)]
+        vira mensagem interativa na Meta. Grava no histórico. Nunca lança."""
+        ...
+
+
+@dataclass(frozen=True)
+class TemplateInfo:
+    name: str
+    language: str
+    body: str
+    variable_count: int
+    button_texts: tuple[str, ...] = ()
+
+
+class TemplateCatalog(Protocol):
+    def get_approved(self, tenant_id: str, name: str, language: str | None = None) -> TemplateInfo | None:
+        """Template aprovado do tenant (qualquer idioma se `language` for None)."""
+        ...
+
+
+EVENT_GONE = "gone"
+
+
+class CalendarEventSource(Protocol):
+    def list_events(self, tenant_id: str, start: datetime, end: datetime):
+        """Eventos (`CalendarEvent`) da agenda do tenant; None = tenant sem agenda.
+        Lança em erro de API (o importador não apaga nada nesse caso)."""
+        ...
+
+    def fetch_event(self, tenant_id: str, event_id: str):
+        """O evento (`CalendarEvent`, ou None se for de dia inteiro/livre) ou `EVENT_GONE`
+        quando foi apagado. Lança em qualquer outro erro (não dá para ter certeza)."""
         ...
 
 

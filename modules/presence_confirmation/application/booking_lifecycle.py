@@ -24,8 +24,10 @@ from modules.presence_confirmation.application.ports import (
 from modules.presence_confirmation.domain.booking import (
     STATUS_AGENDADO,
     STATUS_CANCELADO,
+    STATUS_CANCELAMENTO_SOLICITADO,
     STATUS_CONFIRMADO,
     STATUS_NAO_CONFIRMOU,
+    STATUS_REMARCACAO_SOLICITADA,
     STATUS_REMARCADO,
     BookingRecord,
     PresenceSettings,
@@ -43,7 +45,12 @@ from modules.presence_confirmation.domain.link_token import (
 logger = logging.getLogger(__name__)
 
 RESCHEDULE_WINDOW = timedelta(hours=2)
-_ACTIVE = (STATUS_AGENDADO, STATUS_CONFIRMADO, STATUS_NAO_CONFIRMOU)
+_ACTIVE = (
+    STATUS_AGENDADO, STATUS_CONFIRMADO, STATUS_NAO_CONFIRMOU,
+    STATUS_CANCELAMENTO_SOLICITADO, STATUS_REMARCACAO_SOLICITADA,  # EDI-141: botões
+)
+# Aguardando resposta: aceitam a confirmação (tool, link ou botão).
+_AWAITING = (STATUS_AGENDADO, STATUS_NAO_CONFIRMOU, STATUS_CANCELAMENTO_SOLICITADO, STATUS_REMARCACAO_SOLICITADA)
 
 
 def _utcnow() -> datetime:
@@ -156,7 +163,7 @@ class BookingLifecycleUseCase:
         now = self._now()
         upcoming = [
             b for b in self._bookings.list_recent(tenant_id, now)
-            if b.start_at > now and b.status in (STATUS_AGENDADO, STATUS_NAO_CONFIRMOU)
+            if b.start_at > now and b.status in _AWAITING
             and b.belongs_to(email, phones)
         ]
         if not upcoming:
@@ -164,7 +171,7 @@ class BookingLifecycleUseCase:
         upcoming.sort(key=lambda b: (b.last_request_at is None, b.start_at))
         target = upcoming[0]
         if self._bookings.change_status(
-            target.id, (STATUS_AGENDADO, STATUS_NAO_CONFIRMOU), STATUS_CONFIRMADO, now, clear_link_nonce=True
+            target.id, _AWAITING, STATUS_CONFIRMADO, now, clear_link_nonce=True
         ):
             target.status = STATUS_CONFIRMADO
             return target
@@ -203,7 +210,7 @@ class BookingLifecycleUseCase:
 
         if claims.action == ACTION_CONFIRM:
             ok = self._bookings.change_status(
-                booking.id, (STATUS_AGENDADO, STATUS_NAO_CONFIRMOU), STATUS_CONFIRMADO, now,
+                booking.id, _AWAITING, STATUS_CONFIRMADO, now,
                 clear_link_nonce=True, expected_link_nonce=claims.nonce,
             )
             return LinkOutcome("confirmed" if ok else "already", booking)

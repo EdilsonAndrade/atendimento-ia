@@ -106,6 +106,33 @@ class MetaGraphApiGateway:
             },
         )
 
+    def send_buttons(
+        self, phone_number_id: str, access_token: str, to: str, text: str, buttons: list[tuple[str, str]]
+    ) -> None:
+        """Mensagem interativa com até 3 botões de resposta (só na janela de 24h).
+        `buttons` = [(id/payload, título até 20 caracteres)]."""
+        self._request(
+            "POST",
+            f"{phone_number_id}/messages",
+            access_token,
+            json={
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": to,
+                "type": "interactive",
+                "interactive": {
+                    "type": "button",
+                    "body": {"text": text},
+                    "action": {
+                        "buttons": [
+                            {"type": "reply", "reply": {"id": button_id, "title": title[:20]}}
+                            for button_id, title in buttons[:3]
+                        ]
+                    },
+                },
+            },
+        )
+
     def send_template(
         self,
         phone_number_id: str,

@@ -133,7 +133,8 @@ class WhatsAppPresenceSenderAdapter:
         self._now = now
 
     def send(self, booking: BookingRecord, phone: str, text: str, template_params: list[str],
-             settings: PresenceSettings) -> SendResult:
+             settings: PresenceSettings, button_payloads: list[str] | None = None,
+             template_text: str | None = None) -> SendResult:
         base_thread_id = f"{booking.tenant_id}:{phone}"
         try:
             official = self._channels.official(booking.tenant_id)
@@ -155,14 +156,17 @@ class WhatsAppPresenceSenderAdapter:
                     gateway.send_text(phone_number_id, token, phone, text)
                 elif mode == META_MODE_TEMPLATE:
                     # O gateway recebe os componentes prontos da Meta (EDI-140);
-                    # to_send_components monta o corpo a partir das variáveis do template.
+                    # to_send_components monta o corpo e os payloads dos botões (EDI-141).
                     gateway.send_template(
                         phone_number_id, token, phone, settings.meta_template_name,
                         settings.meta_template_language,
-                        to_send_components(template_params),
+                        to_send_components(template_params, button_payloads),
                     )
 
-            return self._send_with_context(booking.tenant_id, base_thread_id, text, _send_meta, f"meta_{mode}")
+            history_text = template_text if mode == META_MODE_TEMPLATE and template_text else text
+            return self._send_with_context(
+                booking.tenant_id, base_thread_id, history_text, _send_meta, f"meta_{mode}"
+            )
 
         instance = self._channels.evolution_instance(booking.tenant_id)
         if not instance:
@@ -179,6 +183,42 @@ class WhatsAppPresenceSenderAdapter:
                 raise RuntimeError(f"Evolution {response.status_code}: {response.text[:200]}")
 
         return self._send_with_context(booking.tenant_id, base_thread_id, text, _send_evolution, "evolution")
+
+    def reply(self, tenant_id: str, phone: str, text: str,
+              buttons: list[tuple[str, str]] | None = None) -> bool:
+        """Resposta a um clique (EDI-141): a janela de 24h está aberta pelo próprio clique."""
+        base_thread_id = f"{tenant_id}:{phone}"
+        try:
+            official = self._channels.official(tenant_id)
+        except Exception as exc:
+            logger.error(f"[EDI-141] Falha ao ler a conexão oficial do tenant {tenant_id}: {exc}")
+            official = None
+        if official is not None:
+            gateway, phone_number_id, token = official
+
+            def _send():
+                if buttons:
+                    gateway.send_buttons(phone_number_id, token, phone, text, buttons)
+                else:
+                    gateway.send_text(phone_number_id, token, phone, text)
+
+            return self._send_with_context(tenant_id, base_thread_id, text, _send, "meta_reply").sent
+
+        instance = self._channels.evolution_instance(tenant_id)
+        if not instance:
+            return False
+
+        def _send_evolution():
+            response = httpx.post(
+                f"{EVOLUTION_API_URL}/message/sendText/{instance}",
+                json={"number": phone, "text": text},
+                headers={"apikey": EVOLUTION_API_KEY, "Content-Type": "application/json"},
+                timeout=15.0,
+            )
+            if response.status_code not in (200, 201):
+                raise RuntimeError(f"Evolution {response.status_code}: {response.text[:200]}")
+
+        return self._send_with_context(tenant_id, base_thread_id, text, _send_evolution, "evolution_reply").sent
 
     def _send_with_context(self, tenant_id: str, base_thread_id: str, text: str, send, label: str) -> SendResult:
         message_id = None
