@@ -176,19 +176,19 @@ class RunPresenceCycleUseCase:
         return reminders[index] if reminders else None
 
     def _template_send(self, booking: BookingRecord, reminder: Reminder | None, values: dict):
-        """(settings com o template do lembrete, parâmetros, payloads, corpo renderizado)."""
+        """(template do lembrete, parâmetros, payloads, corpo renderizado, títulos dos botões)."""
         if reminder is None or not reminder.template_name or self._templates is None:
-            return None, [], None, None
+            return None, [], None, None, None
         info = self._templates.get_approved(booking.tenant_id, reminder.template_name, reminder.template_language)
         if info is None:
             logger.warning(f"[EDI-141] Template {reminder.template_name!r} não aprovado (tenant {booking.tenant_id})")
-            return None, [], None, None
+            return None, [], None, None, None
         variables = reminder.template_variables or default_template_variables(info.variable_count)
         params = template_params(tuple(variables)[: info.variable_count], values)
         payloads = [build_payload(booking.id, classify_button(text)) for text in info.button_texts] or None
         from modules.whatsapp_templates.domain.template import render_body
 
-        return (info.name, info.language), params, payloads, render_body(info.body, params)
+        return (info.name, info.language), params, payloads, render_body(info.body, params), list(info.button_texts)
 
     def _deliver(self, booking: BookingRecord, settings: PresenceSettings, action: NextAction, stats: CycleStats) -> None:
         """Só esgota (canal `none`) quando não há canal nenhum. Falha transitória de
@@ -206,7 +206,7 @@ class RunPresenceCycleUseCase:
         if phone:
             key = "presence_whatsapp_retry" if retry else "presence_whatsapp_request"
             text = self._with_instructions(render(self._texts.get(key), **values), values)
-            template, params, payloads, template_text = self._template_send(
+            template, params, payloads, template_text, button_texts = self._template_send(
                 booking, self._reminder_for(settings, action, booking), values
             )
             send_settings = PresenceSettings(**{
@@ -215,7 +215,8 @@ class RunPresenceCycleUseCase:
                 "meta_template_language": template[1] if template else settings.meta_template_language,
             })
             result = self._whatsapp.send(
-                booking, phone, text, params, send_settings, button_payloads=payloads, template_text=template_text
+                booking, phone, text, params, send_settings, button_payloads=payloads, template_text=template_text,
+                button_texts=button_texts,
             )
             if result.sent:
                 self._bookings.record_request(booking.id, REQUEST_CHANNEL_WHATSAPP)

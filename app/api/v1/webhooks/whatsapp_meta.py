@@ -18,6 +18,7 @@ from modules.conversation_control.domain.message_origin import ORIGIN_HUMAN
 from modules.webhook.whatsapp import processar_mensagem_e_responder, registrar_mensagem_da_empresa
 from modules.whatsapp_official.application.official_connection import WhatsAppOfficialUseCase
 from modules.whatsapp_official.domain.webhook import (
+    extract_delivery_statuses,
     extract_message_echoes,
     extract_text_messages,
     is_valid_signature,
@@ -157,6 +158,17 @@ async def meta_webhook(request: Request, background_tasks: BackgroundTasks):
             MetaCloudReplyChannel(gateway, target.phone_number_id, target.access_token, reply.message_id),
         )
         queued += 1
+
+    # EDI-141: a Meta aceita o envio e só avisa aqui se entregou; sem isso a falha some.
+    for delivery in extract_delivery_statuses(payload):
+        line = (
+            f"[WhatsApp Meta] Entrega {delivery.status} para {delivery.recipient_phone} "
+            f"(número {delivery.phone_number_id}, ID: {delivery.message_id})"
+        )
+        if delivery.failed:
+            logger.error(f"{line} - motivo {delivery.error or 'não informado'}")
+        else:
+            logger.info(line)
 
     # EDI-140: aprovação/rejeição/pausa de template.
     status_updates = extract_template_status_updates(payload)

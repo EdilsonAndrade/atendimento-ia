@@ -124,11 +124,12 @@ class SendResult:
 class WhatsAppPresenceSender(Protocol):
     def send(self, booking: BookingRecord, phone: str, text: str, template_params: list[str],
              settings: PresenceSettings, button_payloads: list[str] | None = None,
-             template_text: str | None = None) -> SendResult:
+             template_text: str | None = None, button_texts: list[str] | None = None) -> SendResult:
         """Envia pelo canal do tenant (Evolution ou Meta) e grava o texto como contexto
         pendente da conversa. Nunca lança: falha vira `SendResult(False, motivo)`.
         Template: `settings.meta_template_name`, `template_params` por variável e
-        `button_payloads` por botão; `template_text` = corpo renderizado (histórico)."""
+        `button_payloads` por botão; `template_text` = corpo renderizado (histórico).
+        `button_texts` = títulos, usados com os payloads dentro da janela de 24h."""
         ...
 
     def reply(self, tenant_id: str, phone: str, text: str,

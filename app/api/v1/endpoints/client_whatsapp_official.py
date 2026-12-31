@@ -19,6 +19,7 @@ from modules.client_portal.application.auth import ClientPrincipal
 from modules.observability.interface.logger_factory import get_logger
 from modules.whatsapp_official.application.official_connection import (
     AlreadyConnectedError,
+    NoApprovedTemplateError,
     NotConnectedError,
     PhoneNumberInUseError,
     WhatsAppOfficialUseCase,
@@ -41,6 +42,7 @@ from modules.whatsapp_official.infrastructure.meta_graph_gateway import MetaGrap
 from modules.whatsapp_official.infrastructure.postgres_official_connection_repository import (
     PostgresOfficialConnectionRepository,
 )
+from modules.whatsapp_templates.infrastructure.postgres_template_repository import PostgresTemplateRepository
 
 logger = logging.getLogger("client_whatsapp_official")
 
@@ -64,7 +66,10 @@ def get_use_case(config: MetaAppConfig = Depends(get_meta_app_config)) -> WhatsA
     except TokenCipherNotConfiguredError as exc:
         logger.error(f"[EDI-133] {exc}")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED)
-    return WhatsAppOfficialUseCase(PostgresOfficialConnectionRepository(), MetaGraphApiGateway(config), cipher)
+    return WhatsAppOfficialUseCase(
+        PostgresOfficialConnectionRepository(), MetaGraphApiGateway(config), cipher,
+        templates=PostgresTemplateRepository(),
+    )
 
 
 def _log_meta_failure(principal: ClientPrincipal, exc: Exception, method: str) -> None:
@@ -138,11 +143,16 @@ def send_test_message(
     principal: ClientPrincipal = Depends(get_current_client),
     use_case: WhatsAppOfficialUseCase = Depends(get_use_case),
 ):
-    """Envia o template `hello_world` para validar a conexão."""
+    """Envia um template aprovado do tenant para validar a conexão."""
     try:
         use_case.send_test_message(principal.tenant_id, body.to)
     except NotConnectedError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nenhum WhatsApp Oficial conectado.")
+    except NoApprovedTemplateError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Para enviar o teste, crie um template de mensagem e aguarde a aprovação da Meta.",
+        )
     except MetaRequestError as exc:
         _log_meta_failure(principal, exc, "send_test_message")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"A Meta recusou o envio: {exc}")

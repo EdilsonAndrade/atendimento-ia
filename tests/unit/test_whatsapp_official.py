@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 
 from modules.whatsapp_official.application.official_connection import (
     AlreadyConnectedError,
+    NoApprovedTemplateError,
     NotConnectedError,
     PhoneNumberInUseError,
     WhatsAppOfficialUseCase,
@@ -20,11 +21,16 @@ from modules.whatsapp_official.application.ports import (
     PhoneNumberInfo,
 )
 from modules.whatsapp_official.domain.connection import OfficialConnection
-from modules.whatsapp_official.domain.webhook import extract_text_messages, is_valid_signature
+from modules.whatsapp_official.domain.webhook import (
+    extract_delivery_statuses,
+    extract_text_messages,
+    is_valid_signature,
+)
 from modules.whatsapp_official.infrastructure.fernet_token_cipher import (
     FernetTokenCipher,
     TokenCipherNotConfiguredError,
 )
+from modules.whatsapp_templates.domain.template import MessageTemplate
 
 NOW = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
 
@@ -79,8 +85,8 @@ class _FakeGateway:
     def send_text(self, phone_number_id, access_token, to, text):
         self._call("send_text", phone_number_id, access_token, to, text)
 
-    def send_template(self, phone_number_id, access_token, to, name, language):
-        self._call("send_template", phone_number_id, access_token, to, name, language)
+    def send_template(self, phone_number_id, access_token, to, name, language, components=None):
+        self._call("send_template", phone_number_id, access_token, to, name, language, components)
 
     def mark_read_with_typing(self, phone_number_id, access_token, message_id):
         self._call("mark_read_with_typing", phone_number_id, access_token, message_id)
@@ -184,13 +190,67 @@ def test_status_continua_conectado_se_a_meta_falhar_na_qualidade(use_case, gatew
     assert status.quality_rating is None
 
 
-def test_mensagem_de_teste_usa_hello_world(use_case, gateway):
+class _FakeTemplates:
+    def __init__(self, *templates):
+        self.templates = list(templates)
+
+    def list_by_tenant(self, tenant_id):
+        return [t for t in self.templates if t.tenant_id == tenant_id]
+
+
+def _template(name, category="UTILITY", status="APPROVED", body="Oi", examples=()):
+    return MessageTemplate("clinica", name, "pt_BR", category, status, body, examples)
+
+
+def test_mensagem_de_teste_usa_template_aprovado_do_tenant(repo, gateway, cipher):
+    templates = _FakeTemplates(
+        _template("hello_world"),
+        _template("promocao", category="MARKETING"),
+        _template("pendente", status="PENDING"),
+        _template("confirmacao", body="Olá, {{1}}! {{2}} em {{3}}", examples=("Ana", "Clínica")),
+    )
+    use_case = WhatsAppOfficialUseCase(repo, gateway, cipher, templates=templates)
     with pytest.raises(NotConnectedError):
         use_case.send_test_message("clinica", "5511999998888")
 
     use_case.connect("clinica", "code-1", "waba-1", "pn-1", "coexistence")
     use_case.send_test_message("clinica", "5511999998888")
-    assert gateway.calls[-1] == ("send_template", "pn-1", "business-token", "5511999998888", "hello_world", "en_US")
+    assert gateway.calls[-1] == (
+        "send_template", "pn-1", "business-token", "5511999998888", "confirmacao", "pt_BR",
+        [{"type": "body", "parameters": [
+            {"type": "text", "text": "Ana"},
+            {"type": "text", "text": "Clínica"},
+            {"type": "text", "text": "Teste"},
+        ]}],
+    )
+
+
+def test_mensagem_de_teste_sem_template_aprovado_nao_chama_a_meta(repo, gateway, cipher):
+    # O hello_world não conta: a Meta recusa em número próprio (131058).
+    use_case = WhatsAppOfficialUseCase(repo, gateway, cipher, templates=_FakeTemplates(_template("hello_world")))
+    use_case.connect("clinica", "code-1", "waba-1", "pn-1", "coexistence")
+    with pytest.raises(NoApprovedTemplateError):
+        use_case.send_test_message("clinica", "5511999998888")
+    assert all(call[0] != "send_template" for call in gateway.calls)
+
+
+def test_status_de_entrega_traz_o_motivo_da_falha():
+    def payload(*statuses):
+        return {"object": "whatsapp_business_account", "entry": [{"changes": [{
+            "field": "messages",
+            "value": {"metadata": {"phone_number_id": "pn-1"}, "statuses": list(statuses)},
+        }]}]}
+
+    failed, read = extract_delivery_statuses(payload(
+        {"id": "wamid.1", "status": "failed", "recipient_id": "5511999998888", "errors": [
+            {"code": 131026, "title": "Message undeliverable", "error_data": {"details": "Número sem WhatsApp"}}]},
+        {"id": "wamid.2", "status": "read", "recipient_id": "5511999998888"},
+        {"status": "sent"},  # sem id: ignorado
+    ))
+    assert failed.failed and failed.error == "131026: Número sem WhatsApp"
+    assert failed.recipient_phone == "5511999998888"
+    assert not read.failed and read.error is None
+    assert extract_delivery_statuses({"object": "page"}) == []
 
 
 def test_desconectar_coexistencia_so_cancela_assinatura(use_case, repo, gateway):

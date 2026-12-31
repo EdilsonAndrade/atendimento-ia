@@ -230,7 +230,8 @@ class FakeWhatsApp:
         self.sent = []
         self.delay = delay
 
-    def send(self, booking, phone, text, params, settings, button_payloads=None, template_text=None):
+    def send(self, booking, phone, text, params, settings, button_payloads=None, template_text=None,
+             button_texts=None):
         if self.delay:
             import time
 
@@ -690,6 +691,23 @@ def test_meta_dentro_da_janela_manda_texto_e_grava_contexto():
     assert ctx.queried == ["t1:5519999990001"]
     gateway.send_text.assert_called_once_with("pn-1", "tok", "5519999990001", "Olá")
     assert ctx.added == [("t1:5519999990001", "Olá")]
+
+
+def test_meta_dentro_da_janela_manda_os_botoes_do_template():
+    gateway = MagicMock()
+    ctx = FakeContext(last_inbound=datetime(2026, 11, 19, 1, tzinfo=timezone.utc))
+    sender = _sender(ctx, official=(gateway, "pn-1", "tok"))
+    args = dict(button_payloads=["presence:1:confirm", "presence:1:cancel"], button_texts=["Confirmar", "Cancelar"])
+    assert sender.send(booking(), "5519999990001", "Olá", ["Ana"], ON, **args).sent
+    gateway.send_buttons.assert_called_once_with(
+        "pn-1", "tok", "5519999990001", "Olá",
+        [("presence:1:confirm", "Confirmar"), ("presence:1:cancel", "Cancelar")])
+    gateway.send_text.assert_not_called()
+
+    # Acima do limite da mensagem com botões (1024), o lembrete sai como texto.
+    assert sender.send(booking(), "5519999990001", "x" * 1025, ["Ana"], ON, **args).sent
+    gateway.send_text.assert_called_once()
+    gateway.send_buttons.assert_called_once()
 
 
 def test_meta_fora_da_janela_usa_template_ou_nao_envia():

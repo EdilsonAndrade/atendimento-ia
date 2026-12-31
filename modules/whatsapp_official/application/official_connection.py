@@ -5,7 +5,7 @@ descriptografado dentro do backend.
 """
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Callable
+from typing import Callable, Protocol
 
 from modules.whatsapp_official.application.ports import (
     MetaGraphGateway,
@@ -22,9 +22,15 @@ from modules.whatsapp_official.domain.connection import (
     OfficialConnection,
     generate_registration_pin,
 )
+from modules.whatsapp_templates.domain.template import (
+    CATEGORY_UTILITY,
+    MessageTemplate,
+    body_variables,
+    to_send_components,
+)
 
-TEST_TEMPLATE_NAME = "hello_world"
-TEST_TEMPLATE_LANGUAGE = "en_US"
+# Modelo de exemplo da Meta: só sai dos números públicos de teste dela (erro 131058).
+META_SAMPLE_TEMPLATE = "hello_world"
 
 
 class AlreadyConnectedError(Exception):
@@ -37,6 +43,14 @@ class PhoneNumberInUseError(Exception):
 
 class NotConnectedError(Exception):
     pass
+
+
+class NoApprovedTemplateError(Exception):
+    """O tenant não tem template aprovado para usar no envio de teste."""
+
+
+class ApprovedTemplates(Protocol):
+    def list_by_tenant(self, tenant_id: str) -> list[MessageTemplate]: ...
 
 
 @dataclass(frozen=True)
@@ -70,8 +84,10 @@ class WhatsAppOfficialUseCase:
         gateway: MetaGraphGateway,
         cipher: TokenCipher,
         clock: Callable[[], datetime] = _utcnow,
+        templates: ApprovedTemplates | None = None,
     ):
         self._repository = repository
+        self._templates = templates
         self._gateway = gateway
         self._cipher = cipher
         self._clock = clock
@@ -143,10 +159,25 @@ class WhatsAppOfficialUseCase:
         return connection
 
     def send_test_message(self, tenant_id: str, to: str) -> None:
+        """Usa um template aprovado do próprio tenant, preenchido com os exemplos dele."""
         connection = self._connected(tenant_id)
+        template = self._test_template(tenant_id)
+        params = [
+            template.examples[i] if i < len(template.examples) else "Teste"
+            for i in range(len(body_variables(template.body)))
+        ]
         self._gateway.send_template(
-            connection.phone_number_id, self._token(connection), to, TEST_TEMPLATE_NAME, TEST_TEMPLATE_LANGUAGE
+            connection.phone_number_id, self._token(connection), to, template.name, template.language,
+            to_send_components(params),
         )
+
+    def _test_template(self, tenant_id: str) -> MessageTemplate:
+        templates = self._templates.list_by_tenant(tenant_id) if self._templates else []
+        approved = [t for t in templates if t.is_approved and t.name != META_SAMPLE_TEMPLATE]
+        if not approved:
+            raise NoApprovedTemplateError()
+        # Utilidade antes de marketing: mais barato e sem limite de marketing por pessoa.
+        return min(approved, key=lambda t: t.category != CATEGORY_UTILITY)
 
     def disconnect(self, tenant_id: str) -> list[str]:
         """Remove a conexão local mesmo se a Meta falhar (o cliente sempre consegue
