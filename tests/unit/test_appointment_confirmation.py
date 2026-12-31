@@ -27,6 +27,7 @@ from modules.presence_confirmation.domain.booking import (
     STATUS_CONFIRMADO,
     STATUS_NAO_CONFIRMOU,
     STATUS_REMARCACAO_SOLICITADA,
+    STATUS_REMARCADO,
     PresenceSettings,
     Reminder,
     api_status,
@@ -283,6 +284,43 @@ def test_clique_de_outro_telefone_ou_tenant_nao_muda_nada():
     assert handler.handle("t2", _click("confirm")) is True
     assert repo.rows[1].status == STATUS_AGENDADO
     assert handler.handle("t1", SimpleNamespace(payload="outro:1", sender_phone="x", text="x")) is False
+
+
+@pytest.mark.parametrize("action", ["confirm", "cancel", "cancel_yes", "cancel_no", "reschedule"])
+@pytest.mark.parametrize("status", [STATUS_AGENDADO, STATUS_CONFIRMADO, STATUS_NAO_CONFIRMOU])
+def test_clique_depois_do_horario_explica_que_ja_passou(action, status):
+    repo = FakeBookingRepository()
+    repo.add(booking(start_at=sp(2026, 11, 19, 10), end_at=sp(2026, 11, 19, 11), status=status))
+    sender = FakeWhatsApp()
+    canceller = MagicMock()
+    assert _handler(repo, canceller, sender).handle("t1", _click(action)) is True
+    assert "19/11 às 10:00 já passou" in sender.replies[0][1]
+    assert "{" not in sender.replies[0][1]
+    assert repo.rows[1].status == status
+    canceller.cancel.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [STATUS_CANCELADO, STATUS_REMARCADO])
+def test_clique_em_horario_antigo_ja_cancelado_ou_remarcado(status):
+    repo = FakeBookingRepository()
+    repo.add(booking(start_at=sp(2026, 11, 19, 10), end_at=sp(2026, 11, 19, 11), status=status))
+    sender = FakeWhatsApp()
+    assert _handler(repo, sender=sender).handle("t1", _click("cancel")) is True
+    assert "já foi atualizado" in sender.replies[0][1]
+
+
+def test_regra_de_horario_passado_nos_nos_de_resposta_e_migration():
+    import inspect
+    from importlib import import_module
+
+    from modules.ia import agent_graph
+    from prompts.system_prompt_loader import _FALLBACK_PAST_BOOKING_TEXTS
+
+    migration = import_module("migrations.versions.0024_past_booking_reply")
+    assert len(migration.revision) <= 32 and migration.down_revision == "0023_appt_confirmation"
+    assert {k: v[1] for k, v in migration.PAST_BOOKING_TEXTS.items()} == _FALLBACK_PAST_BOOKING_TEXTS
+    for node in (agent_graph.institutional_node, agent_graph.operational_node, agent_graph.chitchat_node):
+        assert "carregar_past_booking_rule()" in inspect.getsource(node), node.__name__
 
 
 # ------------------------------------------------------------------ Google
