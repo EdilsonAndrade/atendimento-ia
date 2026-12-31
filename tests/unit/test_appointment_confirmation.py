@@ -17,6 +17,7 @@ from modules.presence_confirmation.application.confirmation_settings import (
     InvalidSettingsError,
 )
 from modules.presence_confirmation.application.ports import SendResult, TemplateInfo
+from modules.presence_confirmation.application.texts import booking_values
 from modules.presence_confirmation.domain.booking import (
     REQUEST_CHANNEL_WHATSAPP,
     SOURCE_GOOGLE_CALENDAR,
@@ -291,6 +292,19 @@ def test_extrai_contato_do_evento():
     contact = extract_contact(event)
     assert (contact.name, contact.phone, contact.email) == ("Maria Silva", "5511988887777", "maria@ex.com")
     assert extract_contact(CalendarEvent("e2", "Reunião", "", sp(2026, 11, 20, 10), sp(2026, 11, 20, 11))) is None
+
+
+@pytest.mark.parametrize("summary, nome, servico", [
+    ("Edilson 19 999525342", "Edilson", "atendimento"),
+    ("Maria Silva - (11) 98888-7777", "Maria Silva", "atendimento"),
+    ("Corte - Ana Souza", "Ana Souza", "Corte"),
+    ("Limpeza de pele", "Ana", "Limpeza de pele"),
+    ("Sessão 2 de 10", None, "Sessão 2 de 10"),
+    (None, "Ana", "atendimento"),
+])
+def test_texto_ao_cliente_nao_repete_nome_e_telefone_do_titulo(summary, nome, servico):
+    values = booking_values(booking(summary=summary, cliente_nome=nome), PresenceSettings())
+    assert values["servico"] == servico
 
 
 class FakeEvents:

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from app.core.admin_api_key import verificar_admin_api_key
+from modules.presence_confirmation.application.texts import service_label
 from modules.presence_confirmation.composition import build_lifecycle_use_case, link_secret, run_cycle_once
 from modules.presence_confirmation.infrastructure.postgres_presence_settings_repository import (
     PostgresPresenceSettingsRepository,
@@ -49,7 +50,7 @@ def _when(booking, timezone_name: str = "America/Sao_Paulo") -> str:
     if booking is None:
         return ""
     local = booking.start_at.astimezone(ZoneInfo(timezone_name))
-    servico = booking.summary or "Agendamento"
+    servico = service_label(booking, "Agendamento")
     return f"{servico}: {_DIAS[local.weekday()]}, {local:%d/%m/%Y} às {local:%H:%M}"
 
 

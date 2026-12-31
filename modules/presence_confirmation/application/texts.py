@@ -4,6 +4,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from modules.presence_confirmation.domain.booking import BookingRecord, PresenceSettings
+from modules.presence_confirmation.domain.calendar_import import strip_phones
+from modules.waitlist.domain.models import strip_client_name
 
 _PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 _DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo")
@@ -19,13 +21,20 @@ def render(template: str, **values) -> str:
     return _PLACEHOLDER_RE.sub(_sub, template)
 
 
+def service_label(booking: BookingRecord, default: str) -> str:
+    """Serviço para mostrar ao cliente: título do evento sem o nome e o telefone dele.
+    Evento criado no Google costuma ter só isso no título; aí vale o `default`."""
+    label = (strip_client_name(strip_phones(booking.summary), booking.cliente_nome) or "").strip(" -–—|:/,;")
+    return label if any(char.isalnum() for char in label) else default
+
+
 def booking_values(booking: BookingRecord, settings: PresenceSettings, business_name: str = "") -> dict:
     local: datetime = booking.start_at.astimezone(ZoneInfo(settings.timezone))
     nome = (booking.cliente_nome or "").strip().split(" ")[0] or "tudo bem"
     return {
         "nome": nome,
         "nome_completo": booking.cliente_nome or "",
-        "servico": booking.summary or "atendimento",
+        "servico": service_label(booking, "atendimento"),
         "data": f"{_DIAS[local.weekday()]}, {local:%d/%m}",
         "hora": f"{local:%H:%M}",
         "empresa": business_name or "",
