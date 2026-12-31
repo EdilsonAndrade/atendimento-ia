@@ -3,7 +3,7 @@ For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
 specs/022-whatsapp-templates/plan.md
 ## RULES
-1. Always speak in Portugese in the chat
+1. Always speak in English in the chat
 2. EVITE ao máximo detalhar muito, SOMENTE quando solicito ou não compreensivo pelo usuário
 3. Never write prompts hardcoded, if it's system or not lets create migration and fallback only in case there is not in the database table
 
