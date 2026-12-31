@@ -29,6 +29,7 @@ from modules.presence_confirmation.domain.booking import (
     STATUS_CONFIRMADO,
     STATUS_NAO_CONFIRMOU,
     STATUS_REMARCACAO_SOLICITADA,
+    STATUS_REMARCADO,
     BookingRecord,
     PresenceSettings,
     normalize_whatsapp_phone,
@@ -85,7 +86,10 @@ class PresenceButtonHandler:
 
         now = self._now()
         if booking.start_at <= now:
-            self._reply(tenant_id, reply.sender_phone, "presence_button_already", booking)
+            # Cancelado/remarcado: o horário antigo não vale mais, "já passou" confundiria.
+            changed = booking.status in (STATUS_CANCELADO, STATUS_REMARCADO)
+            self._reply(tenant_id, reply.sender_phone,
+                        "presence_button_already" if changed else "presence_button_past", booking)
             return True
 
         action = parsed.action

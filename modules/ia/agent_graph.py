@@ -29,6 +29,7 @@ from prompts.system_prompt_loader import (
     carregar_booking_integrity_rule,
     carregar_booking_invite_rule,
     carregar_no_deferred_reply_rule,
+    carregar_past_booking_rule,
     carregar_presence_confirmation_rule,
     carregar_routing_agent_prompt,
     carregar_waitlist_rule,
@@ -608,6 +609,7 @@ def institutional_node(state: AgentState, config: RunnableConfig):
     # template (do banco ou local) não necessariamente a inclui, mesmo padrão do operational_node.
     prompt_final = f"{prompt_final}\n\n{carregar_groundedness_rule()}"
     prompt_final = f"{prompt_final}\n\n{carregar_no_deferred_reply_rule()}"
+    prompt_final = f"{prompt_final}\n\n{carregar_past_booking_rule()}"
 
     log_llm_prompt("institutional_node", tenant_id, prompt_final)
     resposta_ia = llm.invoke(prompt_final)
@@ -660,6 +662,7 @@ def operational_node(state: AgentState, config: RunnableConfig):
     # banco, que não necessariamente inclui a GROUNDEDNESS RULE presente no fallback local.
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_groundedness_rule()}"
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_no_deferred_reply_rule()}"
+    system_prompt_str = f"{system_prompt_str}\n\n{carregar_past_booking_rule()}"
     if all_active_tools:
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_integrity_rule()}"
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_invite_rule()}"
@@ -1078,6 +1081,7 @@ def chitchat_node(state: AgentState, config: RunnableConfig):
     # porque o template (do banco ou local) não necessariamente a inclui.
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_chitchat_no_knowledge_rule()}"
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_no_deferred_reply_rule()}"
+    system_prompt_str = f"{system_prompt_str}\n\n{carregar_past_booking_rule()}"
 
     # 2. Preserva histórico real (incluindo ToolMessages) e sanitiza sequência.
     historico_com_tools = [

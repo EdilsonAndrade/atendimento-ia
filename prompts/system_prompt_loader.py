@@ -313,13 +313,28 @@ _FALLBACK_APPT_CONFIRMATION_TEXTS = {
     "presence_no_show_released_body": "O cliente abaixo não respondeu ao pedido de confirmação e o horário foi liberado na agenda.\n\nNome: {nome}\nServiço: {servico}\nHorário: {data} às {hora}\nTelefone: {telefone}\nE-mail: {email}\n\nSe a lista de espera estiver ligada, a vaga já foi oferecida ao próximo da fila.",
 }
 
+# Horário que já passou — cópia do que a migration 0024_past_booking_reply grava.
+_FALLBACK_PAST_BOOKING_TEXTS = {
+    "presence_button_past": (
+        "Oi, {nome}! Seu horário de {data_hora} já passou, então não dá mais para alterar por aqui. "
+        "Quer marcar um novo horário?"
+    ),
+    "past_booking_rule": (
+        "PAST APPOINTMENT RULE (CRITICAL): When the conversation shows that the customer's appointment "
+        "time has already passed, you do NOT know whether they attended. NEVER state or imply that they "
+        "attended, that they missed it, or that they did not miss anything. If they ask about it (e.g. "
+        "'perdi?', 'ainda dá tempo?'), say only that the appointment was at that date and time and has "
+        "already passed, ask whether they managed to attend, and offer to book a new time if they did not.\n"
+    ),
+}
+
 
 def carregar_presence_text(prompt_key: str) -> str:
     """Textos da confirmação de presença (D1, migration 0018_presence_confirm) e da
     fila de espera (D2, migration 0019_waitlist)."""
     fallbacks = {
         **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS, **_FALLBACK_WAITLIST_TEXTS,
-        **_FALLBACK_RECOVERY_TEXTS, **_FALLBACK_RETURN_TEXTS,
+        **_FALLBACK_RECOVERY_TEXTS, **_FALLBACK_RETURN_TEXTS, **_FALLBACK_PAST_BOOKING_TEXTS,
     }
     if prompt_key not in fallbacks:
         raise KeyError(prompt_key)
@@ -328,6 +343,11 @@ def carregar_presence_text(prompt_key: str) -> str:
 
 def carregar_presence_confirmation_rule() -> str:
     return carregar_presence_text("presence_confirmation_rule")
+
+
+def carregar_past_booking_rule() -> str:
+    """Não afirmar se a pessoa compareceu ou faltou (migration 0024_past_booking_reply)."""
+    return carregar_presence_text("past_booking_rule")
 
 
 def carregar_waitlist_rule() -> str:

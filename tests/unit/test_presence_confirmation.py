@@ -266,9 +266,15 @@ class FakeOptOut:
 
 class FakeTexts:
     def get(self, key):
-        from prompts.system_prompt_loader import _FALLBACK_APPT_CONFIRMATION_TEXTS, _FALLBACK_PRESENCE_TEXTS
+        from prompts.system_prompt_loader import (
+            _FALLBACK_APPT_CONFIRMATION_TEXTS,
+            _FALLBACK_PAST_BOOKING_TEXTS,
+            _FALLBACK_PRESENCE_TEXTS,
+        )
 
-        return {**_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS}[key]
+        return {
+            **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS, **_FALLBACK_PAST_BOOKING_TEXTS,
+        }[key]
 
 
 def make_cycle(repo, now, whatsapp=None, email=None, opt_out=None, settings=None, secret=SECRET, **extra):
