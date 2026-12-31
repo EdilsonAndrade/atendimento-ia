@@ -29,6 +29,8 @@ from modules.presence_confirmation.domain.booking import (
 
 logger = logging.getLogger(__name__)
 
+MAX_INTERACTIVE_BODY = 1024  # limite da Meta para o texto da mensagem com botões
+
 EVOLUTION_API_URL = os.getenv("EVOLUTION_API_URL", "http://evolution-api:8080")
 EVOLUTION_API_KEY = os.getenv("EVOLUTION_API_KEY", "")
 
@@ -134,7 +136,7 @@ class WhatsAppPresenceSenderAdapter:
 
     def send(self, booking: BookingRecord, phone: str, text: str, template_params: list[str],
              settings: PresenceSettings, button_payloads: list[str] | None = None,
-             template_text: str | None = None) -> SendResult:
+             template_text: str | None = None, button_texts: list[str] | None = None) -> SendResult:
         base_thread_id = f"{booking.tenant_id}:{phone}"
         try:
             official = self._channels.official(booking.tenant_id)
@@ -151,8 +153,13 @@ class WhatsAppPresenceSenderAdapter:
             if mode is None:
                 return SendResult(False, "meta fora da janela de 24h e sem template configurado")
 
+            # Na janela de 24h vai o texto livre, com os mesmos botões do template.
+            buttons = list(zip(button_payloads or [], button_texts or []))
+
             def _send_meta():
-                if mode == META_MODE_TEXT:
+                if mode == META_MODE_TEXT and buttons and len(text) <= MAX_INTERACTIVE_BODY:
+                    gateway.send_buttons(phone_number_id, token, phone, text, buttons)
+                elif mode == META_MODE_TEXT:
                     gateway.send_text(phone_number_id, token, phone, text)
                 elif mode == META_MODE_TEMPLATE:
                     # O gateway recebe os componentes prontos da Meta (EDI-140);

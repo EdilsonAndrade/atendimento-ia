@@ -1,7 +1,7 @@
 """Webhook da Meta (WhatsApp Cloud API, EDI-133) — Domain layer.
 
-Validação da assinatura e extração das mensagens de texto recebidas. Status de
-entrega e mensagens não-texto são ignorados aqui. `smb_message_echoes`
+Validação da assinatura e extração das mensagens de texto recebidas e dos status
+de entrega. Mensagens não-texto são ignoradas aqui. `smb_message_echoes`
 (mensagens enviadas pelo app WhatsApp Business na coexistência) são extraídos
 à parte: indicam atendimento humano (EDI-134).
 """
@@ -54,6 +54,56 @@ def extract_text_messages(payload: dict) -> list[InboundTextMessage]:
                     )
                 )
     return messages
+
+
+@dataclass(frozen=True)
+class DeliveryStatus:
+    """O que aconteceu com uma mensagem enviada: `sent`, `delivered`, `read` ou `failed`.
+    A Meta aceita o envio na hora e só avisa por aqui quando não entrega."""
+
+    phone_number_id: str
+    recipient_phone: str
+    message_id: str
+    status: str
+    error: str | None = None
+
+    @property
+    def failed(self) -> bool:
+        return self.status == "failed"
+
+
+def _delivery_error(status: dict) -> str | None:
+    parts = []
+    for error in status.get("errors") or []:
+        details = (error.get("error_data") or {}).get("details") or error.get("message") or error.get("title")
+        parts.append(f"{error.get('code')}: {details}")
+    return "; ".join(parts) or None
+
+
+def extract_delivery_statuses(payload: dict) -> list[DeliveryStatus]:
+    statuses: list[DeliveryStatus] = []
+    if payload.get("object") != "whatsapp_business_account":
+        return statuses
+
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            if change.get("field") != "messages":
+                continue
+            value = change.get("value") or {}
+            phone_number_id = (value.get("metadata") or {}).get("phone_number_id")
+            for status in value.get("statuses") or []:
+                if not phone_number_id or not status.get("id") or not status.get("status"):
+                    continue
+                statuses.append(
+                    DeliveryStatus(
+                        phone_number_id=str(phone_number_id),
+                        recipient_phone=str(status.get("recipient_id") or ""),
+                        message_id=str(status["id"]),
+                        status=str(status["status"]),
+                        error=_delivery_error(status),
+                    )
+                )
+    return statuses
 
 
 @dataclass(frozen=True)
