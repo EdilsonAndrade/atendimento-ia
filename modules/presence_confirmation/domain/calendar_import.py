@@ -32,6 +32,10 @@ class ImportedContact:
     email: str | None
 
 
+def strip_phones(text: str | None) -> str:
+    return _PHONE_RE.sub(lambda m: "" if normalize_whatsapp_phone(m.group(0)) else m.group(0), text or "")
+
+
 def extract_contact(event: CalendarEvent) -> ImportedContact | None:
     for text in (event.summary or "", event.description or ""):
         for match in _PHONE_RE.finditer(text):
