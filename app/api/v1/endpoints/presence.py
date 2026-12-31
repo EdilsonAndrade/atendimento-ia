@@ -3,20 +3,17 @@
 - Público: `GET /presenca/{token}` — links do e-mail (confirmar / remarcar / cancelar).
   O token é assinado (HMAC) e de uso único; devolve uma página simples, ou redireciona
   para o chat do site no "remarcar".
-- Admin (`X-Admin-Key`): configuração por tenant e um ciclo do robô sob demanda.
+- Admin (`X-Admin-Key`): um ciclo do robô sob demanda. A configuração por tenant fica
+  em `appointment_confirmation.py` (EDI-141).
 """
 import asyncio
 import html
 from zoneinfo import ZoneInfo
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import BaseModel, Field
-
 from app.core.admin_api_key import verificar_admin_api_key
 from modules.presence_confirmation.composition import build_lifecycle_use_case, link_secret, run_cycle_once
-from modules.presence_confirmation.domain.booking import PresenceSettings, SettingOutOfRangeError
 from modules.presence_confirmation.infrastructure.postgres_presence_settings_repository import (
     PostgresPresenceSettingsRepository,
 )
@@ -114,60 +111,8 @@ async def presence_link_apply(token: str):
     return await _handle(token, apply=True)
 
 
-class PresenceSettingsResponse(BaseModel):
-    enabled: bool
-    lead_hours: int
-    retry_hours: int
-    deadline_hours: int
-    timezone: str
-    quiet_start_hour: int
-    quiet_end_hour: int
-    meta_template_name: Optional[str] = None
-    meta_template_language: str
-    site_chat_url: Optional[str] = None
-
-
-class PresenceSettingsUpdate(BaseModel):
-    """Atualização parcial: só os campos enviados mudam."""
-
-    enabled: Optional[bool] = None
-    lead_hours: Optional[int] = Field(default=None, ge=1, le=168)
-    retry_hours: Optional[int] = Field(default=None, ge=1, le=48)
-    deadline_hours: Optional[int] = Field(default=None, ge=0, le=48)
-    timezone: Optional[str] = None
-    quiet_start_hour: Optional[int] = Field(default=None, ge=0, le=23)
-    quiet_end_hour: Optional[int] = Field(default=None, ge=0, le=23)
-    meta_template_name: Optional[str] = None
-    meta_template_language: Optional[str] = None
-    site_chat_url: Optional[str] = None
-
-
-def get_settings_repository() -> PostgresPresenceSettingsRepository:
-    return PostgresPresenceSettingsRepository()
-
-
-@admin_router.get("/tenants/{tenant_id}/presence-settings", response_model=PresenceSettingsResponse)
-def get_presence_settings(tenant_id: str, repo: PostgresPresenceSettingsRepository = Depends(get_settings_repository)):
-    if not repo.tenant_exists(tenant_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant não encontrado.")
-    return PresenceSettingsResponse(**(repo.get(tenant_id) or PresenceSettings()).as_dict())
-
-
-@admin_router.put("/tenants/{tenant_id}/presence-settings", response_model=PresenceSettingsResponse)
-def update_presence_settings(
-    tenant_id: str,
-    payload: PresenceSettingsUpdate,
-    repo: PostgresPresenceSettingsRepository = Depends(get_settings_repository),
-):
-    if not repo.tenant_exists(tenant_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant não encontrado.")
-    current = repo.get(tenant_id) or PresenceSettings()
-    try:
-        updated = current.with_changes(payload.model_dump(exclude_unset=True))
-    except (SettingOutOfRangeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-    repo.save(tenant_id, updated)
-    return PresenceSettingsResponse(**updated.as_dict())
+# Configuração por tenant: `/tenants/{id}/appointment-confirmation/settings`
+# (app/api/v1/endpoints/appointment_confirmation.py, EDI-141).
 
 
 @admin_router.post("/presence/run-cycle", summary="Roda um ciclo do robô de confirmação agora (teste)")

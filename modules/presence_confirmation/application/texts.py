@@ -32,4 +32,13 @@ def booking_values(booking: BookingRecord, settings: PresenceSettings, business_
         "empresa_trecho": f"na {business_name} " if business_name else "",
         "telefone": booking.cliente_telefone or "não informado",
         "email": booking.cliente_email or "não informado",
+        # EDI-141: variáveis extras dos templates de lembrete.
+        "profissional": booking.professional or business_name or "",
+        "data_hora": f"{local:%d/%m} às {local:%H:%M}",
+        "instrucoes": settings.pre_appointment_instructions or "",
     }
+
+
+def template_params(variables: tuple[str, ...], values: dict) -> list[str]:
+    """Um valor por variável do template. A Meta recusa parâmetro vazio: usa "-"."""
+    return [str(values.get(key) or "").strip() or "-" for key in variables]
