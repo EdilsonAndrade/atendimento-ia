@@ -2,22 +2,27 @@
 
 ## R1. Como saber se há cartão
 
-- **Decision**: ler `primary_funding_id` da conta do WhatsApp (`GET /{waba_id}?fields=id,name,primary_funding_id`). Presente = `configured`; resposta 200 com o `id` certo e sem o campo = `missing`; qualquer outra coisa = `unknown`.
-- **Rationale**: a Meta documenta: "If `primary_funding_id` is absent, the Messaging account has no payment method attached and cannot send paid messages" ([Managing messaging accounts](https://developers.facebook.com/documentation/business-messaging/whatsapp/account-model-evolution/messaging/)).
-- **Risco**: a página usa `<MESSAGING_ACCOUNT_ID>` e não cita a permissão nem o nosso tipo de acesso (Tech Provider). **Validação T001**, antes do código: a conta da InterasisAI tem cartão, então precisa voltar `configured`. Se vier sem o campo, a ausência não é confiável: `missing` sai da entrega e vira `unknown`, e a decisão volta ao usuário.
-- **Alternatives**: `health_status` (a documentação não traz exemplo de pagamento); deduzir só pelas recusas (não atende quem ainda não enviou).
+- **Decision** (2027-01-01, com o usuário), nesta ordem:
+  1. `marketing_messages_onboarding_status` = `PENDING_VALID_PAYMENT_METHOD` → `missing`.
+  2. `marketing_messages_lite_api_status` = `ONBOARDED` → `configured`.
+  3. Modelo cobrado e entregue pela mesma conta, sem recusa por pagamento posterior → `configured` (dado da US2).
+  4. Qualquer outra coisa → `unknown`.
+- **Rationale**: a [referência da conta](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/) diz que `ONBOARDED` no campo `lite` exige "a valid payment method attached", termos de marketing aceitos e conta de anúncios ligada. Por isso ele prova que há cartão, mas a ausência dele não prova que falta. No campo novo, `ONBOARDED` não cita pagamento e não serve de prova.
+- **Consultas separadas**: a Meta anunciou que vai retirar o campo `lite`; pedir um campo inexistente derruba a consulta inteira. Cada campo vai numa chamada, em paralelo, e a falha de uma não estraga a outra.
+- **Descartado, T001 (2027-01-01)**: `primary_funding_id` → 400, código 10: "This action requires that the Business that owns this App is a Business Solution Provider for WhatsApp". Somos Tech Provider.
+- **Validado**: a conta com cartão devolve `lite` = `ONBOARDED`. **T032 (2027-01-01)**: o campo novo responde com o nosso acesso (200, `ONBOARDED`), então `missing` fica na entrega. Ainda não vimos `PENDING_VALID_PAYMENT_METHOD` numa conta real sem cartão.
+- **Não documentado**: se o valor muda quando o cartão é removido. O aviso de recusa cobre esse caso.
+- **Alternatives**: `health_status` (não fala de pagamento); não detectar (não mostra quem já tem cartão).
 
 ## R2. Endereço direto
 
-- **Decision**: `https://business.facebook.com/latest/billing_hub/accounts/details/?asset_id={waba_id}&business_id={business_id}`. Sem `business_id`: lista `https://business.facebook.com/latest/billing_hub/accounts/`.
-- **Rationale**: endereço visto numa conta real em 2026-12-31. `asset_id` é o `waba_id` que já guardamos. `payment_account_id` não é conhecido por nós e fica de fora. A Meta não documenta o endereço.
-- **Validação T002** (usuário, no navegador): abrir sem `payment_account_id` e também sem `business_id`. Se abrir só com `asset_id`, a coluna `business_id` e as tarefas marcadas (BID) saem do plano.
-- A lista abre em "Contas de anúncios" e o endereço não muda com a aba: o passo a passo precisa da etapa "Contas de mensagens".
+- **Decision**: `https://business.facebook.com/latest/billing_hub/accounts/details/?asset_id={waba_id}`.
+- **Rationale**: `asset_id` é o `waba_id` que já guardamos. **T002 (2027-01-01)**: abre a conta certa sem `payment_account_id` e sem `business_id`, inclusive em janela anônima depois do login. Testado numa só conta; a Meta não documenta o endereço.
+- **Se o endereço mudar**: o passo a passo ensina o caminho pela lista (`https://business.facebook.com/latest/billing_hub/accounts/`) com nome e identificação. A lista abre em "Contas de anúncios" e o endereço não muda com a aba: precisa da etapa "Contas de mensagens".
 
 ## R3. De onde vem o `business_id`
 
-- **Decision**: conexões novas: ler `business_id` do evento final da janela da Meta, como campo opcional. Conexões antigas: uma consulta tolerante a `owner_business_info`; se falhar, usa a lista.
-- **Rationale**: os dois são opcionais porque não achamos confirmação nas páginas lidas (a referência da conta não lista `owner_business_info`). A consulta é separada da R1 para uma falha aqui não estragar a situação do cartão.
+- Retirado: o T002 mostrou que ele não é necessário.
 
 ## R4. Recusa por pagamento
 

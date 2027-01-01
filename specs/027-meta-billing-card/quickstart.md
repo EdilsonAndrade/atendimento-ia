@@ -1,30 +1,30 @@
 # Quickstart / Test Guide: EDI-161
 
-## Antes do código (T001 e T002)
+## Antes do código
 
-**T001 — a Meta informa o cartão?** Na VM, no container da API. Só lê e não mostra token nem ids:
+**T001 e T002**: feitos em 2027-01-01 (resultados em [research.md](research.md), R1 e R2).
+
+**T032 — a Meta deixa ler o campo novo?** Na VM. Só lê e não mostra token:
 
 ```bash
 docker exec -i <container-da-api> python - <<'PY'
-import httpx
+import httpx, psycopg
+from infrastructure.connection import DB_URI
 from modules.whatsapp_official.infrastructure.fernet_token_cipher import FernetTokenCipher
 from modules.whatsapp_official.infrastructure.meta_app_config import load_meta_app_config
-from modules.whatsapp_official.infrastructure.postgres_official_connection_repository import PostgresOfficialConnectionRepository
-c = PostgresOfficialConnectionRepository().get_by_tenant("<seu-tenant>")
-h = {"Authorization": "Bearer " + FernetTokenCipher().decrypt(c.access_token_encrypted)}
-base = f"https://graph.facebook.com/{load_meta_app_config().graph_api_version}/{c.waba_id}"
-for f in ("primary_funding_id", "owner_business_info"):
-    r = httpx.get(base, params={"fields": "id," + f}, headers=h, timeout=15)
-    print(f, r.status_code, "presente" if r.json().get(f) else "ausente", (r.json().get("error") or {}).get("code"))
+v = load_meta_app_config().graph_api_version
+f = "marketing_messages_onboarding_status"
+with psycopg.connect(DB_URI, prepare_threshold=0) as conn:
+    rows = conn.execute("SELECT tenant_id, waba_id, access_token_encrypted FROM tenant_whatsapp_connections WHERE access_token_encrypted IS NOT NULL").fetchall()
+for tenant, waba, enc in rows:
+    h = {"Authorization": "Bearer " + FernetTokenCipher().decrypt(enc)}
+    r = httpx.get(f"https://graph.facebook.com/{v}/{waba}", params={"fields": "id," + f}, headers=h, timeout=15)
+    d = r.json()
+    print(tenant, r.status_code, d.get(f, "ausente"), (d.get("error") or {}).get("message"))
 PY
 ```
 
-Esperado: `primary_funding_id 200 presente None`.
-
-**T002 — o endereço curto abre?** No navegador, logado na Meta, abrir com os seus números:
-
-1. `https://business.facebook.com/latest/billing_hub/accounts/details/?asset_id=<conta>&business_id=<portfolio>`
-2. `https://business.facebook.com/latest/billing_hub/accounts/details/?asset_id=<conta>`
+Esperado: `200` com um valor, sem mensagem de erro.
 
 ## Testes automáticos
 
@@ -38,8 +38,8 @@ npm run lint && npx tsc --noEmit && npx jest --runInBand
 ## Na tela, depois de publicar
 
 1. `alembic upgrade head`.
-2. Portal → WhatsApp → WhatsApp Oficial: com cartão, aparece "Cartão cadastrado" e o aviso amarelo some.
-3. Numa conta sem cartão: "Falta cadastrar o cartão", botão, nome e identificação, e passo a passo em pt-BR, en e es.
+2. Portal → WhatsApp → WhatsApp Oficial: com cartão confirmado, aparece "Cartão cadastrado" e o aviso amarelo some.
+3. Numa conta em que a Meta informa que falta pagamento: "Falta cadastrar o cartão", botão, nome e identificação, e passo a passo em pt-BR, en e es.
 4. Admin → tenant: o card mostra a mesma situação.
 5. Simular uma recusa em aberto (ambiente de teste):
 

@@ -39,7 +39,6 @@ Resolver: fecha recusas com `failed_at < sent_at` da mensagem entregue e cobrada
 
 ## Colunas novas
 
-- `tenant_whatsapp_connections.business_id text NULL` **(BID)**
 - `conversation_messages.delivery_status text NULL` CHECK `payment_failed`. Recusada: recebe o valor e `pending_context = false`, para a IA não supor que o contato leu.
 - `booking_records.refused_requests integer[] NOT NULL DEFAULT '{}'`: números dos pedidos recusados.
 

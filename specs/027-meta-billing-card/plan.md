@@ -4,7 +4,7 @@
 
 ## Summary
 
-1. Consultar na Meta se a conta do WhatsApp tem cartão e mostrar a situação real no portal e no admin.
+1. Mostrar no portal e no admin a situação do cartão, com os sinais confiáveis que a Meta nos dá e as mensagens cobradas entregues.
 2. Levar o cliente à tela da conta dele, com passo a passo ilustrado em 3 idiomas.
 3. Guardar o id de cada mensagem enviada para reconhecer a recusa por pagamento, tirar a mensagem de "enviada", avisar e mandar o lembrete por e-mail.
 
@@ -52,8 +52,8 @@ migrations/versions/0025_wa_payment_status.py  # novo
 
 # Alterados
 app/main.py · app/api/v1/webhooks/whatsapp_meta.py
-modules/whatsapp_official/{application/ports,application/official_connection,domain/connection,domain/webhook}.py
-modules/whatsapp_official/infrastructure/{meta_graph_gateway,meta_reply_channel,postgres_official_connection_repository}.py
+modules/whatsapp_official/{application/ports,application/official_connection,domain/webhook}.py
+modules/whatsapp_official/infrastructure/{meta_graph_gateway,meta_reply_channel}.py
 modules/whatsapp_templates/application/send_template.py
 modules/webhook/whatsapp.py                    # liga a resposta da IA ao id da Meta
 modules/presence_confirmation/{domain/booking,domain/schedule,application/ports,application/run_presence_cycle}.py
@@ -69,14 +69,14 @@ src/components/whatsapp-billing/{WhatsAppBillingCard,BillingGuide,BillingGuideIl
 src/components/portal/PortalOfficialWhatsAppPanel.tsx   # troca o aviso fixo
 src/components/admin/tenants/{TenantWhatsAppBillingCard,TenantDetails}.tsx
 src/app/api/admin/tenants/[tenantId]/whatsapp-official/billing/route.ts
-src/lib/{clientPortalSession,metaEmbeddedSignup}.ts · src/i18n/locales/{pt-BR,en,es}/portal.json
+src/lib/clientPortalSession.ts · src/i18n/locales/{pt-BR,en,es}/portal.json
 ```
 
 ## Decisões
 
 - **Caminhos de envio cobertos**: lembretes (D1), lista de espera (D2), recuperação (D3), retorno (D4), modelos, respostas da IA e envio de teste. Todos registram o id.
 - **Recusa na hora do envio**: não é mais tratada como falha passageira, para não repetir a cada ciclo. O lembrete cai no e-mail, que já existe; sem e-mail, fica como não enviado.
-- **D2, D3 e D4**: a mensagem é marcada como recusada no histórico e o aviso aparece, mas o estado próprio (oferta, tentativa, retorno) e o envio por e-mail **não** mudam nesta entrega. O ticket e a decisão de e-mail falam de lembretes de agendamento.
+- **D2, D3 e D4**: a mensagem é marcada como recusada no histórico e o aviso aparece, mas o estado próprio (oferta, tentativa, retorno) e o envio por e-mail **não** mudam nesta entrega. Confirmado com o usuário em 2027-01-01: e-mail só para lembretes de agendamento.
 - **Ilustrações**: desenhos em SVG com os textos vindos das traduções: um desenho serve aos 3 idiomas. Cartão "•••• 0000", empresa e identificação fictícios.
 - **Voltar da Meta**: a situação é consultada de novo quando a janela do portal ganha foco e pelo botão "Verificar de novo".
 
@@ -84,6 +84,7 @@ src/lib/{clientPortalSession,metaEmbeddedSignup}.ts · src/i18n/locales/{pt-BR,e
 
 | Risco | Saída |
 |---|---|
-| A Meta não devolve o cartão com o nosso acesso | T001 decide antes do código |
-| O endereço direto muda ou não abre | lista de contas + nome e identificação |
+| A Meta não devolve o cartão com o nosso acesso | Confirmado no T001. Usamos outros sinais (R1); sem sinal, `unknown` |
+| A Meta retira os campos de marketing | cada campo é consultado à parte; a entrega cobrada continua valendo |
+| O endereço direto muda ou não abre | passo a passo pela lista de contas + nome e identificação |
 | Publicação fora de ordem | backend e migration primeiro; o web trata erro como "não foi possível verificar" |

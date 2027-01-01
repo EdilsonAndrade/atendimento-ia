@@ -13,6 +13,8 @@
 - Q: Quando o aviso de recusa some? → A: Quando a Meta entrega uma mensagem cobrada (modelo de mensagem) enviada depois da recusa.
 - Q: De onde vêm as imagens do passo a passo? → A: Ilustrações simplificadas feitas nesta entrega, com textos em pt-BR, en e es, sem dados de clientes.
 - Q: Existe endereço direto para a tela de cartão da conta do WhatsApp? → A: Sim, a tela de detalhes da conta tem endereço próprio (visto em 2026-12-31 numa conta real). Não é documentado pela Meta: a lista de contas continua como alternativa, com a etapa "Contas de mensagens", porque a lista abre em "Contas de anúncios".
+- Q: (2027-01-01) A Meta não deixa a InterasisAI ler o cartão diretamente. Como mostrar a situação? → A: Só com sinais confiáveis. "Cadastrado" quando a Meta confirma ou quando uma mensagem cobrada foi entregue; "falta" só quando a Meta diz que falta; o resto é "não foi possível verificar".
+- Q: (2027-01-01) Quais mensagens recusadas saem por e-mail? → A: Só lembretes de agendamento. Lista de espera, recuperação e retorno ficam de fora.
 - Q: As telas reais podem aparecer nas ilustrações? → A: Só como referência. Cartão, empresa e identificação mostrados são fictícios.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -27,9 +29,9 @@ O cliente abre a tela do WhatsApp Oficial e vê a situação real do cartão, em
 
 **Acceptance Scenarios**:
 
-1. **Given** um cliente sem cartão na conta do WhatsApp, **When** abre a tela, **Then** vê "Falta cadastrar o cartão" e o botão para cadastrar.
-2. **Given** um cliente com cartão, **When** abre a tela, **Then** vê "Cartão cadastrado" e o aviso amarelo não aparece.
-3. **Given** que não foi possível consultar a Meta, **When** a tela abre, **Then** aparece "Não foi possível verificar o cartão", sem afirmar que ele falta.
+1. **Given** que a Meta informa que falta a forma de pagamento, **When** o cliente abre a tela, **Then** vê "Falta cadastrar o cartão" e o botão para cadastrar.
+2. **Given** um cliente com pagamento confirmado (pela Meta ou por mensagem cobrada entregue), **When** abre a tela, **Then** vê "Cartão cadastrado" e o aviso amarelo não aparece.
+3. **Given** que a Meta não respondeu ou não deu informação suficiente, **When** a tela abre, **Then** aparece "Não foi possível verificar o cartão", sem afirmar que ele falta, com o botão e o passo a passo.
 
 ### User Story 2 - Ser avisado quando a mensagem não sai por pagamento (Priority: P1)
 
@@ -60,7 +62,7 @@ O cliente sem cartão clica no botão e chega à conta do WhatsApp dele, não à
 **Acceptance Scenarios**:
 
 1. **Given** um cliente sem cartão, **When** clica no botão, **Then** a Meta abre na conta do WhatsApp dele.
-2. **Given** que a Meta não permite abrir direto na conta, **When** clica, **Then** abre a lista de contas e o portal mostra o nome e a identificação da conta a procurar.
+2. **Given** que a Meta não abriu direto na conta, **When** o cliente volta ao portal, **Then** o passo a passo ensina o caminho pela lista de contas, com o nome e a identificação da conta a procurar.
 
 ### User Story 4 - Seguir o passo a passo (Priority: P2)
 
@@ -92,8 +94,8 @@ O cliente segue um passo a passo curto, com imagens, no idioma dele.
 
 - **FR-001**: O sistema MUST mostrar uma de três situações: cartão cadastrado, falta cadastrar ou não foi possível verificar.
 - **FR-002**: O sistema MUST só afirmar que o cartão falta quando a Meta informar isso; qualquer dúvida ou falha vira "não foi possível verificar".
-- **FR-003**: O aviso amarelo MUST NOT aparecer para quem tem cartão e nenhuma recusa em aberto.
-- **FR-004**: O botão MUST levar à conta do WhatsApp do cliente ou, se a Meta não permitir, à lista de contas.
+- **FR-003**: O aviso amarelo MUST NOT aparecer para quem tem o cartão confirmado e nenhuma recusa em aberto.
+- **FR-004**: O botão MUST levar à conta do WhatsApp do cliente; o passo a passo MUST ensinar também o caminho pela lista de contas.
 - **FR-005**: O portal MUST mostrar o nome e a identificação da conta do WhatsApp a procurar.
 - **FR-006**: O passo a passo MUST ter ilustrações sem dados de clientes, alerta sobre a conta de anúncios e versão em pt-BR, en e es.
 - **FR-007**: O sistema MUST distinguir recusa por pagamento das recusas por outros motivos.
@@ -114,7 +116,7 @@ O cliente segue um passo a passo curto, com imagens, no idioma dele.
 
 ## Success Criteria *(mandatory)*
 
-- **SC-001**: 100% dos clientes com cartão deixam de ver o aviso de cartão faltando.
+- **SC-001**: Nenhum cliente com cartão vê a afirmação de que o cartão falta.
 - **SC-002**: O cliente sem cartão chega à tela da Meta com 1 clique a partir do portal.
 - **SC-003**: 100% das recusas por pagamento recebidas aparecem no portal e no admin em até 1 minuto (na próxima abertura da tela).
 - **SC-004**: Nenhuma mensagem recusada por pagamento consta como enviada.
@@ -130,4 +132,5 @@ O cliente segue um passo a passo curto, com imagens, no idioma dele.
 
 - Cada cliente paga a Meta com o próprio cartão, na própria conta do WhatsApp.
 - A situação do cartão é consultada quando a tela abre, sem histórico.
+- Alguns clientes com cartão verão "não foi possível verificar" até a primeira mensagem cobrada ser entregue. Um cartão removido pode só ser percebido na recusa seguinte.
 - O aviso à empresa e à equipe aparece só nas telas; o e-mail citado acima é o lembrete ao contato final.
