@@ -137,3 +137,12 @@ curl -s "$API/api/v1/tenants/$TENANT/appointment-confirmations?from=2026-12-20&t
 ## 8. Desligado
 
 Desligue a chave na aba Agenda, agende e rode o ciclo: nenhum lembrete sai.
+
+## 9. Aviso de vaga liberada
+
+1. Portal → **Agenda**: marque **Liberar a vaga** e escolha o template em **Template do aviso de cancelamento** ({{1}} = Primeiro nome, {{2}} = Data e hora). Salve e recarregue: o template continua escolhido.
+2. Use um telefone que não escreveu para a empresa nas últimas 24h e deixe o lembrete sem resposta até o prazo.
+3. O evento some do Google e o telefone recebe o template de cancelamento.
+4. Toque em **Confirmar** no lembrete antigo: a resposta diz que o horário foi cancelado e oferece outro.
+5. Escreva "Eu tinha este horário, posso ir?": a IA diz que foi cancelado, não pede nome nem e-mail de novo, não cita agendamento mais antigo e oferece o mesmo horário, se ainda estiver livre, ou outro.
+6. Repita sem template e sem e-mail do cliente: o e-mail à empresa traz "não conseguimos avisar o cliente".

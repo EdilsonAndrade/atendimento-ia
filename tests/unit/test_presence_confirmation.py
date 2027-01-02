@@ -28,6 +28,7 @@ from modules.presence_confirmation.domain.booking import (
     PresenceSettings,
     choose_meta_mode,
     normalize_whatsapp_phone,
+    same_phone,
 )
 from modules.presence_confirmation.domain.link_token import (
     ExpiredLinkToken,
@@ -175,6 +176,11 @@ class FakeBookingRepository:
         r.cliente_email = cliente_email or r.cliente_email
         r.professional = professional or r.professional
 
+    def last_released(self, tenant_id, phone, since):
+        rows = [r for r in self.rows.values() if r.tenant_id == tenant_id and r.released_for_no_response
+                and r.status_changed_at >= since and same_phone(r.cliente_telefone, phone)]
+        return max(rows, key=lambda r: r.status_changed_at, default=None)
+
     def list_freed(self, tenant_ids, since, min_start):
         return [copy.copy(r) for r in self.rows.values() if r.tenant_id in tenant_ids
                 and r.status in ("cancelado", "remarcado") and r.status_changed_at and r.status_changed_at >= since
@@ -270,10 +276,12 @@ class FakeTexts:
             _FALLBACK_APPT_CONFIRMATION_TEXTS,
             _FALLBACK_PAST_BOOKING_TEXTS,
             _FALLBACK_PRESENCE_TEXTS,
+            _FALLBACK_RELEASE_NOTICE_TEXTS,
         )
 
         return {
             **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS, **_FALLBACK_PAST_BOOKING_TEXTS,
+            **_FALLBACK_RELEASE_NOTICE_TEXTS,
         }[key]
 
 

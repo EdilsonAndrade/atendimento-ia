@@ -13,11 +13,15 @@ tempo, só um ganha o claim — o outro pula o agendamento.
 Canal: WhatsApp quando há telefone; se o WhatsApp não puder enviar (Meta fora da
 janela sem template, Evolution desconectada, erro) e houver e-mail, cai no e-mail
 com links assinados. Sem canal nenhum, registra `none` e não tenta de novo.
+
+Aviso de vaga liberada: vai para quem NÃO respondeu, então a janela de 24h da Meta quase
+sempre está fechada. Sai pelo template `release_template_name`; sem ele (ou se falhar), por
+e-mail; sem nenhum dos dois, o e-mail à empresa diz que o cliente não foi avisado.
 """
 import logging
 import secrets
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from modules.presence_confirmation.application.ports import (
@@ -34,6 +38,7 @@ from modules.presence_confirmation.application.ports import (
 )
 from modules.presence_confirmation.application.texts import booking_values, render, template_params
 from modules.presence_confirmation.domain.booking import (
+    META_SERVICE_WINDOW_HOURS,
     NO_RESPONSE_RELEASE_SLOT,
     REQUEST_CHANNEL_EMAIL,
     REQUEST_CHANNEL_NONE,
@@ -42,6 +47,7 @@ from modules.presence_confirmation.domain.booking import (
     STATUS_CANCELADO,
     STATUS_NAO_CONFIRMOU,
     STATUSES_AWAITING_ACTION,
+    THREAD_NO_RESPONSE_RELEASE,
     BookingRecord,
     PresenceSettings,
     Reminder,
@@ -148,14 +154,17 @@ class RunPresenceCycleUseCase:
         if action is None:
             return
         if action == ACTION_EXPIRE:
+            # Tocou em Cancelar/Remarcar e não terminou: o clique abriu a janela de 24h.
+            clicked_at = booking.status_changed_at if booking.status in STATUSES_AWAITING_ACTION else None
             if self._bookings.change_status(
                 booking.id, (STATUS_AGENDADO, *STATUSES_AWAITING_ACTION), STATUS_NAO_CONFIRMOU, now
             ):
                 stats.expired += 1
                 released = settings.no_response_action == NO_RESPONSE_RELEASE_SLOT and self._release(
-                    booking, settings, now, stats
+                    booking, now, stats
                 )
-                self._notify_no_show(booking, settings, released)
+                customer_notified = self._notify_released(booking, settings, clicked_at, now) if released else True
+                self._notify_no_show(booking, settings, released, customer_notified)
             return
 
         reminder_index = action.reminder_index
@@ -265,28 +274,66 @@ class RunPresenceCycleUseCase:
             return text.replace("{instrucoes_trecho}", block)
         return f"{text}{block}" if block else text
 
-    def _release(self, booking: BookingRecord, settings: PresenceSettings, now: datetime, stats: CycleStats) -> bool:
+    def _release(self, booking: BookingRecord, now: datetime, stats: CycleStats) -> bool:
         """`release_slot`: cancela na agenda e libera a vaga para o encaixe (D2)."""
         if self._canceller is None or not self._canceller.cancel(booking):
             logger.warning(f"[EDI-141] Não foi possível liberar a vaga do agendamento {booking.id}")
             return False
         if not self._bookings.change_status(
             booking.id, (STATUS_NAO_CONFIRMOU,), STATUS_CANCELADO, now,
-            clear_link_nonce=True, thread_id="no_response_release",
+            clear_link_nonce=True, thread_id=THREAD_NO_RESPONSE_RELEASE,
         ):
             return False
         stats.released += 1
+        return True
+
+    def _notify_released(self, booking: BookingRecord, settings: PresenceSettings, clicked_at: datetime | None,
+                         now: datetime) -> bool:
+        """Avisa o cliente que o horário foi liberado. False = nenhum canal aceitou o aviso."""
+        try:
+            return self._send_released(booking, settings, clicked_at, now)
+        except Exception as exc:  # a vaga já foi liberada: a empresa precisa saber que o aviso falhou
+            logger.error(f"[EDI-141] Falha ao avisar a vaga liberada (agendamento {booking.id}): {exc}")
+            return False
+
+    def _send_released(self, booking: BookingRecord, settings: PresenceSettings, clicked_at: datetime | None,
+                       now: datetime) -> bool:
         values = booking_values(booking, settings, self._tenants.business_name(booking.tenant_id))
         text = render(self._texts.get("presence_slot_released"), **values)
         phone = normalize_whatsapp_phone(booking.cliente_telefone)
-        sent = False
         if phone and booking.last_request_channel == REQUEST_CHANNEL_WHATSAPP:
-            sent = self._whatsapp.reply(booking.tenant_id, phone, text)
-        if not sent and booking.cliente_email:
-            self._email.send(
-                [booking.cliente_email], render(self._texts.get("presence_slot_released_email_subject"), **values), text
-            )
-        return True
+            if clicked_at is not None and now - clicked_at < timedelta(hours=META_SERVICE_WINDOW_HOURS):
+                sent = self._whatsapp.reply(booking.tenant_id, phone, text)
+            else:
+                sent = self._send_released_whatsapp(booking, settings, phone, text, values)
+            if sent:
+                return True
+        if booking.cliente_email:
+            subject = render(self._texts.get("presence_slot_released_email_subject"), **values)
+            if self._email.send([booking.cliente_email], subject, text):
+                return True
+        logger.warning(f"[EDI-141] Cliente não avisado da vaga liberada (agendamento {booking.id})")
+        return False
+
+    def _send_released_whatsapp(self, booking: BookingRecord, settings: PresenceSettings, phone: str, text: str,
+                                values: dict) -> bool:
+        notice = Reminder(
+            offset_minutes=0, template_name=settings.release_template_name,
+            template_language=settings.release_template_language,
+            template_variables=settings.release_template_variables,
+        )
+        template, params, payloads, template_text, _ = self._template_send(booking, notice, values)
+        send_settings = PresenceSettings(**{
+            **settings.as_dict(),
+            "meta_template_name": template[0] if template else None,
+            "meta_template_language": template[1] if template else settings.meta_template_language,
+        })
+        result = self._whatsapp.send(
+            booking, phone, text, params, send_settings, button_payloads=payloads, template_text=template_text,
+        )
+        if not result.sent:
+            logger.warning(f"[EDI-141] Aviso de vaga liberada não saiu pelo WhatsApp: {result.reason}")
+        return result.sent
 
     def _give_up(self, booking: BookingRecord, stats: CycleStats, reason: str) -> None:
         delivered_before = booking.confirmation_requests_sent > 0 and booking.last_request_channel in (
@@ -308,7 +355,8 @@ class RunPresenceCycleUseCase:
         token = build_token(self._link_secret, booking.id, action, booking.start_at, nonce)
         return f"{self._public_base_url}/api/v1/presenca/{token}"
 
-    def _notify_no_show(self, booking: BookingRecord, settings: PresenceSettings, released: bool = False) -> None:
+    def _notify_no_show(self, booking: BookingRecord, settings: PresenceSettings, released: bool = False,
+                        customer_notified: bool = True) -> None:
         try:
             to = self._recipients.for_tenant(booking.tenant_id)
             if not to:
@@ -317,10 +365,9 @@ class RunPresenceCycleUseCase:
             values = booking_values(booking, settings, self._tenants.business_name(booking.tenant_id))
             values["nome"] = booking.cliente_nome or "não informado"
             prefix = "presence_no_show_released" if released else "presence_no_show"
-            self._email.send(
-                to,
-                render(self._texts.get(f"{prefix}_subject"), **values),
-                render(self._texts.get(f"{prefix}_body"), **values),
-            )
+            body = render(self._texts.get(f"{prefix}_body"), **values)
+            if not customer_notified:
+                body += render(self._texts.get("presence_customer_not_notified"), **values)
+            self._email.send(to, render(self._texts.get(f"{prefix}_subject"), **values), body)
         except Exception as exc:
             logger.error(f"[D1] Falha ao avisar não confirmação (agendamento {booking.id}): {exc}")

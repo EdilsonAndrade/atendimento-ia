@@ -34,6 +34,11 @@ REQUEST_CHANNEL_WHATSAPP = "whatsapp"
 REQUEST_CHANNEL_EMAIL = "email"
 REQUEST_CHANNEL_NONE = "none"  # nenhum canal disponível: não tenta de novo
 
+# `status_thread_id` de quem perdeu o horário por falta de confirmação: aqui (release_slot)
+# ou pela fila de espera (`release_no_shows`, D2).
+THREAD_NO_RESPONSE_RELEASE = "no_response_release"
+RELEASE_THREADS = (THREAD_NO_RESPONSE_RELEASE, "no_show_release")
+
 _DIGITOS_COMPARACAO = 8
 
 
@@ -91,6 +96,11 @@ class BookingRecord:
     professional: str | None = None
     reminders_sent: int = 0
     followup_sent: bool = False
+
+    @property
+    def released_for_no_response(self) -> bool:
+        """Cancelado pelo sistema porque a pessoa não confirmou a tempo."""
+        return self.status == STATUS_CANCELADO and self.status_thread_id in RELEASE_THREADS
 
     def belongs_to(self, email: str | None, phones) -> bool:
         """Mesmo cliente: e-mail igual ou telefone com os mesmos 8 últimos dígitos."""
@@ -201,6 +211,10 @@ class PresenceSettings:
     meta_template_name: str | None = None
     meta_template_language: str = "pt_BR"
     site_chat_url: str | None = None
+    # Aviso de vaga liberada fora da janela de 24h (quase sempre: a pessoa não respondeu).
+    release_template_name: str | None = None
+    release_template_language: str | None = None
+    release_template_variables: tuple[str, ...] = ()
 
     @property
     def quiet_start(self) -> str:
@@ -220,7 +234,7 @@ class PresenceSettings:
         known = {f.name for f in fields(self)}
         values = dict(self.__dict__)
         nullable = {"no_response_followup_minutes", "pre_appointment_instructions", "site_chat_url",
-                    "meta_template_name"}
+                    "meta_template_name", "release_template_name", "release_template_language"}
         for key, value in changes.items():
             if key == "quiet_hours" and value is not None:
                 start = parse_hhmm(value.get("start", self.quiet_start), "quiet_hours.start")
@@ -229,6 +243,8 @@ class PresenceSettings:
                               quiet_end_hour=end // 60, quiet_end_minute=end % 60)
             elif key == "reminders" and value is not None:
                 values["reminders"] = tuple(r if isinstance(r, Reminder) else Reminder.from_dict(r) for r in value)
+            elif key == "release_template_variables":
+                values[key] = tuple(value or ())
             elif key in known and (value is not None or key in nullable):
                 values[key] = value
 
@@ -249,6 +265,9 @@ class PresenceSettings:
             for key in reminder.template_variables:
                 if key not in TEMPLATE_VARIABLE_KEYS:
                     raise ValueError(f"Variável de template desconhecida: {key!r}.")
+        for key in self.release_template_variables:
+            if key not in TEMPLATE_VARIABLE_KEYS:
+                raise ValueError(f"Variável de template desconhecida: {key!r}.")
         if self.enabled and not self.reminders:
             raise ValueError("Cadastre pelo menos um lembrete para ligar a confirmação.")
         if self.no_response_followup_minutes is not None:

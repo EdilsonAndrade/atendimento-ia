@@ -200,7 +200,7 @@ def test_sem_resposta_com_release_slot_libera_a_vaga_e_avisa():
     assert stats.released == 1
     assert repo.rows[1].status == STATUS_CANCELADO and repo.rows[1].status_thread_id == "no_response_release"
     canceller.cancel.assert_called_once()
-    assert "liberamos o horário" in wa.replies[0][1]
+    assert "liberamos o horário" in wa.sent[0][1]
     assert "Vaga liberada" in email.sent[0][1]  # aviso à clínica
     # a vaga entra no encaixe (D2) pelo list_freed
     assert repo.list_freed(["t1"], sp(2026, 11, 20, 12), sp(2026, 11, 20, 12, 30))
@@ -560,3 +560,131 @@ def test_importador_cancela_evento_apagado_mesmo_em_status_intermediario():
                          start_at=sp(2026, 11, 19, 10), end_at=sp(2026, 11, 19, 11)))
     ImportCalendarBookingsUseCase(repo, FakeEvents([])).execute("t1", TWO, now)
     assert repo.rows[b.id].status == STATUS_CANCELADO
+
+
+# ------------------------------------------------------------------ aviso de vaga liberada
+RELEASE_TPL = TemplateInfo(
+    name="cancelamento_consulta", language="pt_BR",
+    body="Olá, {{1}}! Como não recebemos sua confirmação, seu horário de {{2}} foi cancelado.",
+    variable_count=2,
+)
+
+
+def _release(wa, *, template="cancelamento_consulta", info=RELEASE_TPL, email_ok=True, **overrides):
+    """Expira um agendamento sem resposta com `release_slot` e devolve (repo, e-mails enviados)."""
+    settings = PresenceSettings(
+        enabled=True, no_response_action="release_slot", release_template_name=template,
+        release_template_language="pt_BR" if template else None,
+        release_template_variables=("nome", "data_hora") if template else (),
+    )
+    repo = FakeBookingRepository()
+    values = dict(confirmation_requests_sent=1, reminders_sent=1, followup_sent=True,
+                  last_request_at=sp(2026, 11, 19, 15), last_request_channel=REQUEST_CHANNEL_WHATSAPP)
+    repo.add(booking(**{**values, **overrides}))
+    email = FakeEmail(ok=email_ok)
+    make_cycle(repo, sp(2026, 11, 20, 12, 1), whatsapp=wa, email=email, settings=FakeSettings(settings),
+               canceller=MagicMock(cancel=MagicMock(return_value=True)), templates=FakeTemplates(info)).execute()
+    assert repo.rows[1].status == STATUS_CANCELADO
+    return repo, email.sent
+
+
+def test_vaga_liberada_avisa_pelo_template():
+    wa = FakeWhatsApp()
+    _, emails = _release(wa)
+    assert not getattr(wa, "replies", [])  # texto livre é recusado fora da janela de 24h
+    call = wa.calls[0]
+    assert call["settings"].meta_template_name == "cancelamento_consulta"
+    assert wa.sent[0][2] == ["Ana", "20/11 às 15:00"]
+    assert "foi cancelado" in call["template_text"]
+    assert len(emails) == 1 and "ATENÇÃO" not in emails[0][2]
+
+
+def test_vaga_liberada_sem_whatsapp_cai_no_email_do_cliente():
+    wa = FakeWhatsApp(result=SendResult(False, "fora da janela"))
+    _, emails = _release(wa, template=None, cliente_email="ana@example.com")
+    assert wa.calls[0]["settings"].meta_template_name is None
+    assert emails[0][0] == ["ana@example.com"]
+    assert "ATENÇÃO" not in emails[1][2]
+
+
+def test_vaga_liberada_sem_canal_avisa_a_empresa():
+    wa = FakeWhatsApp(result=SendResult(False, "fora da janela"))
+    _, emails = _release(wa, template=None, cliente_email=None)
+    assert len(emails) == 1 and "não conseguimos avisar o cliente" in emails[0][2]
+
+
+def test_vaga_liberada_depois_de_clique_recente_usa_texto():
+    wa = FakeWhatsApp()
+    _release(wa, status=STATUS_CANCELAMENTO_SOLICITADO, status_changed_at=sp(2026, 11, 20, 9))
+    assert "liberamos o horário" in wa.replies[0][1] and not wa.sent
+
+
+@pytest.mark.parametrize("action", ["confirm", "cancel", "cancel_yes", "cancel_no", "reschedule"])
+@pytest.mark.parametrize("thread", ["no_response_release", "no_show_release"])
+@pytest.mark.parametrize("day", [18, 20])  # horário já passou / ainda vai chegar
+def test_clique_em_horario_liberado_diz_que_foi_cancelado(action, thread, day):
+    repo = FakeBookingRepository()
+    repo.add(booking(start_at=sp(2026, 11, day, 15), end_at=sp(2026, 11, day, 16), status=STATUS_CANCELADO,
+                     status_thread_id=thread))
+    sender, canceller = FakeWhatsApp(), MagicMock()
+    assert _handler(repo, canceller, sender).handle("t1", _click(action)) is True
+    assert f"{day}/11 às 15:00 foi cancelado" in sender.replies[0][1]
+    assert repo.rows[1].status == STATUS_CANCELADO
+    canceller.cancel.assert_not_called()
+
+
+def test_ia_sabe_que_o_horario_foi_liberado():
+    from modules.presence_confirmation.application.released_context import phone_from_thread, released_booking_block
+
+    assert phone_from_thread("t1", "t1:5519999990001") == "5519999990001"
+    assert phone_from_thread("t1", "t1:visitante-abc") is None
+    assert phone_from_thread("t1", "t2:5519999990001") is None and phone_from_thread("t1", None) is None
+
+    repo = FakeBookingRepository()
+    repo.add(booking(status=STATUS_CANCELADO, status_thread_id="no_response_release",
+                     status_changed_at=sp(2026, 11, 20, 12)))
+
+    def block(phone, now):
+        return released_booking_block(repo, FakeSettings(), FakeTexts(), "t1", phone, now)
+
+    text = block("5519999990001", sp(2026, 11, 20, 13))
+    assert "20/11 às 15:00" in text and "{" not in text
+    assert "Ana Souza" in text and "ana@example.com" in text and "older appointment" in text
+    # mesmo final com outro DDD: pode ser outra pessoa, não expõe o cadastro
+    other = block("5511999990001", sp(2026, 11, 20, 13))
+    assert "Ana" not in other and "ana@example.com" not in other and "5519999990001" not in other
+    assert block("5511900000000", sp(2026, 11, 20, 13)) == ""
+    assert block("5519999990001", sp(2026, 11, 25, 13)) == ""
+
+
+def test_bloco_de_horario_liberado_entra_nos_tres_nos():
+    import inspect
+
+    from modules.ia import agent_graph
+
+    for node in (agent_graph.institutional_node, agent_graph.operational_node, agent_graph.chitchat_node):
+        assert "_released_booking_block(" in inspect.getsource(node), node.__name__
+
+
+def test_template_do_aviso_e_validado_e_volta_na_api():
+    client = _client(_service(info=RELEASE_TPL))
+    url = "/api/v1/client/appointment-confirmation/settings"
+    saved = client.put(url, json={"release_template_name": "cancelamento_consulta"})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["release_template_variables"] == ["nome", "data_hora"]
+    # corpo parcial sem os campos novos (portal antigo) não apaga o template
+    assert client.put(url, json={"enabled": True}).json()["release_template_name"] == "cancelamento_consulta"
+    assert client.put(url, json={"release_template_name": "nao_existe"}).status_code == 422
+    assert client.put(url, json={"release_template_variables": ["nome"]}).status_code == 422
+    cleared = client.put(url, json={"release_template_name": None}).json()
+    assert cleared["release_template_name"] is None and cleared["release_template_variables"] == []
+
+
+def test_migration_do_aviso_igual_ao_fallback():
+    from importlib import import_module
+
+    from prompts.system_prompt_loader import _FALLBACK_RELEASE_NOTICE_TEXTS
+
+    migration = import_module("migrations.versions.0025_release_notice")
+    assert len(migration.revision) <= 32 and migration.down_revision == "0024_past_booking_reply"
+    assert {k: v[1] for k, v in migration.RELEASE_NOTICE_TEXTS.items()} == _FALLBACK_RELEASE_NOTICE_TEXTS

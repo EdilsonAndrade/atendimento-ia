@@ -85,6 +85,9 @@ class PresenceButtonHandler:
             return True
 
         now = self._now()
+        if booking.released_for_no_response:
+            self._reply(tenant_id, reply.sender_phone, "presence_button_released", booking)
+            return True
         if booking.start_at <= now:
             # Cancelado/remarcado: o horário antigo não vale mais, "já passou" confundiria.
             changed = booking.status in (STATUS_CANCELADO, STATUS_REMARCADO)

@@ -58,6 +58,12 @@ class SettingsResponse(BaseModel):
     pre_appointment_instructions: Optional[str]
     timezone: str
     site_chat_url: Optional[str] = Field(None, description="Chat do site para o link \"remarcar\" do e-mail.")
+    release_template_name: Optional[str] = Field(
+        None, description="Template aprovado do aviso de vaga liberada (`release_slot`), usado fora da janela de 24h."
+    )
+    release_template_variables: list[TemplateVariable] = Field(
+        default_factory=list, description="Valor de cada {{n}} do template do aviso, na ordem."
+    )
 
 
 class SettingsUpdate(BaseModel):
@@ -70,6 +76,8 @@ class SettingsUpdate(BaseModel):
     pre_appointment_instructions: Optional[str] = None
     timezone: Optional[str] = None
     site_chat_url: Optional[str] = None
+    release_template_name: Optional[str] = Field(None, description="Template aprovado; null = sem template.")
+    release_template_variables: Optional[list[TemplateVariable]] = Field(None, description="Vazio = padrão.")
 
 
 class ConfirmationItemBody(BaseModel):
@@ -120,6 +128,8 @@ def _response(settings: PresenceSettings) -> SettingsResponse:
         pre_appointment_instructions=settings.pre_appointment_instructions,
         timezone=settings.timezone,
         site_chat_url=settings.site_chat_url,
+        release_template_name=settings.release_template_name,
+        release_template_variables=list(settings.release_template_variables),
     )
 
 

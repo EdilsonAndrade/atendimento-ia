@@ -10,7 +10,7 @@ _FIELDS = (
     "enabled", "reminders", "no_response_followup_minutes", "no_response_deadline_minutes",
     "no_response_action", "timezone", "quiet_start_hour", "quiet_start_minute", "quiet_end_hour",
     "quiet_end_minute", "pre_appointment_instructions", "meta_template_name", "meta_template_language",
-    "site_chat_url",
+    "site_chat_url", "release_template_name", "release_template_language", "release_template_variables",
 )
 
 
@@ -21,6 +21,7 @@ class TenantNotFoundError(Exception):
 def _to_settings(row: dict) -> PresenceSettings:
     data = dict(row)
     data["reminders"] = tuple(Reminder.from_dict(r) for r in (data.get("reminders") or []))
+    data["release_template_variables"] = tuple(data.get("release_template_variables") or ())
     return PresenceSettings(**data)
 
 
@@ -53,6 +54,7 @@ class PostgresPresenceSettingsRepository:
     def save(self, tenant_id: str, settings: PresenceSettings) -> None:
         values = settings.as_dict()
         values["reminders"] = Jsonb([r.as_dict() for r in settings.reminders])
+        values["release_template_variables"] = Jsonb(list(settings.release_template_variables))
         columns = ", ".join(_FIELDS)
         placeholders = ", ".join(["%s"] * len(_FIELDS))
         updates = ", ".join(f"{f} = EXCLUDED.{f}" for f in _FIELDS)
