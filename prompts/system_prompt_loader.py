@@ -328,6 +328,32 @@ _FALLBACK_PAST_BOOKING_TEXTS = {
     ),
 }
 
+# Vaga liberada por falta de confirmação — cópia do que a migration 0025_release_notice grava.
+_FALLBACK_RELEASE_NOTICE_TEXTS = {
+    "presence_button_released": (
+        "Oi, {nome}! Seu horário de {data_hora} foi cancelado porque não recebemos sua confirmação a tempo. "
+        "Quer marcar um novo horário?"
+    ),
+    "presence_customer_not_notified": (
+        "\n\nATENÇÃO: não conseguimos avisar o cliente sobre o cancelamento, nem pelo WhatsApp nem por e-mail. "
+        "Entre em contato com ele."
+    ),
+    "released_booking_context": (
+        "RELEASED APPOINTMENT (CRITICAL): This customer had an appointment on {data_hora} that was CANCELLED "
+        "automatically because they did not confirm it in time. That slot is no longer theirs. If they ask about "
+        "it, ask whether they can still come, or try to confirm it, say clearly and kindly that it was cancelled "
+        "for lack of confirmation and offer to book a new time. NEVER say that you could not find an appointment "
+        "and NEVER say that this appointment is confirmed or still valid.\n"
+        "This is the appointment the customer is talking about. Do NOT bring up any older appointment found in "
+        "the history or in the previous session summary, unless the customer mentions it first.\n"
+        "Details already on file: full name: {nome_completo}; phone: {telefone}; e-mail: {email}. Do NOT ask for "
+        "these again; when booking, ask only for what is shown as 'não informado'.\n"
+        "If they still want to come (e.g. 'sim, quero ir'), check availability right away: if that same slot is "
+        "still in the future and free, offer it first; otherwise offer other times. Only say it is booked after "
+        "the booking tool succeeds.\n"
+    ),
+}
+
 
 def carregar_presence_text(prompt_key: str) -> str:
     """Textos da confirmação de presença (D1, migration 0018_presence_confirm) e da
@@ -335,6 +361,7 @@ def carregar_presence_text(prompt_key: str) -> str:
     fallbacks = {
         **_FALLBACK_PRESENCE_TEXTS, **_FALLBACK_APPT_CONFIRMATION_TEXTS, **_FALLBACK_WAITLIST_TEXTS,
         **_FALLBACK_RECOVERY_TEXTS, **_FALLBACK_RETURN_TEXTS, **_FALLBACK_PAST_BOOKING_TEXTS,
+        **_FALLBACK_RELEASE_NOTICE_TEXTS,
     }
     if prompt_key not in fallbacks:
         raise KeyError(prompt_key)

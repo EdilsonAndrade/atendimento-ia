@@ -82,6 +82,11 @@ class BookingRepository(Protocol):
         """Evento importado mudou no Google; horário novo zera a sequência de lembretes."""
         ...
 
+    def last_released(self, tenant_id: str, phone: str, since: datetime) -> BookingRecord | None:
+        """Último horário do contato liberado por falta de confirmação desde `since`;
+        None se ele já marcou outro depois."""
+        ...
+
     # ---- D2 (fila de espera)
     def list_freed(self, tenant_ids: list[str], since: datetime, min_start: datetime) -> list[BookingRecord]:
         """Cancelados/remarcados desde `since` cujo horário ainda começa depois de `min_start`

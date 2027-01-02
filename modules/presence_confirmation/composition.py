@@ -99,6 +99,27 @@ def build_button_handler():
     )
 
 
+def build_released_booking_block(tenant_id: str, base_thread_id: str | None) -> str:
+    """Bloco do prompt da IA quando o horário do contato foi liberado. Vazio se não houver."""
+    from datetime import datetime, timezone
+
+    from modules.presence_confirmation.application.released_context import phone_from_thread, released_booking_block
+
+    phone = phone_from_thread(tenant_id, base_thread_id)
+    if phone is None:
+        return ""
+    from modules.presence_confirmation.infrastructure.adapters import SystemPromptTextProvider
+    from modules.presence_confirmation.infrastructure.postgres_booking_repository import PostgresBookingRepository
+    from modules.presence_confirmation.infrastructure.postgres_presence_settings_repository import (
+        PostgresPresenceSettingsRepository,
+    )
+
+    return released_booking_block(
+        PostgresBookingRepository(), PostgresPresenceSettingsRepository(), SystemPromptTextProvider(),
+        tenant_id, phone, datetime.now(timezone.utc),
+    )
+
+
 _button_handler_registered = False
 
 

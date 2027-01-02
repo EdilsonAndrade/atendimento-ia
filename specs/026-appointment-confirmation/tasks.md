@@ -47,3 +47,11 @@ Backend: `C:\projects\agendamento-ia` · Web: `C:\projects\interasisai-web`
 - [X] T020 `pytest tests/unit` · `npm run lint` · `npx tsc --noEmit` · `npx jest`
 - [X] T021 Agente de validação + roteiro manual (quickstart.md)
 - [ ] T022 Atualizar o ticket EDI-141 no Linear com os endpoints finais
+
+## Phase 9: Aviso de vaga liberada (teste real de 01/01/2027)
+
+- [X] T023 Migration `0025_release_notice` + textos com fallback
+- [X] T024 Aviso por template, e-mail reserva e alerta à empresa quando o cliente não é avisado (`run_presence_cycle.py`)
+- [X] T025 Resposta ao clique em horário liberado e contexto para a IA
+- [X] T026 `release_template_*` na API e campo no portal/admin
+- [ ] T027 Rodar `pytest tests/unit`, `npm run lint`, `npx tsc --noEmit`, `npx jest` e o roteiro 9 do quickstart

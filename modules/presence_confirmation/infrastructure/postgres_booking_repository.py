@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 
 from infrastructure.connection import DB_URI
 from modules.presence_confirmation.domain.booking import (
+    RELEASE_THREADS,
     STATUS_AGENDADO,
     STATUSES_AWAITING_ACTION,
     STATUS_CANCELADO,
@@ -18,6 +19,7 @@ from modules.presence_confirmation.domain.booking import (
     STATUS_NAO_CONFIRMOU,
     STATUS_REMARCADO,
     BookingRecord,
+    digits,
 )
 
 _COLUMNS = (
@@ -262,6 +264,27 @@ class PostgresBookingRepository:
             with conn.cursor() as cur:
                 cur.execute(f"SELECT {_COLUMNS} FROM booking_records WHERE {where} ORDER BY {order} LIMIT {limit}", params)
                 return [_to_record(r) for r in cur.fetchall()]
+
+    def last_released(self, tenant_id: str, phone: str, since: datetime) -> BookingRecord | None:
+        suffix = digits(phone)[-8:]
+        if len(suffix) < 8:
+            return None
+        rows = self._select(
+            """
+            tenant_id = %s AND status = %s AND status_thread_id = ANY(%s) AND status_changed_at >= %s
+            AND right(regexp_replace(cliente_telefone, '[^0-9]', '', 'g'), 8) = %s
+            AND NOT EXISTS (
+                SELECT 1 FROM booking_records newer
+                WHERE newer.tenant_id = booking_records.tenant_id AND newer.status = ANY(%s)
+                  AND newer.created_at > booking_records.status_changed_at
+                  AND right(regexp_replace(newer.cliente_telefone, '[^0-9]', '', 'g'), 8) = %s
+            )
+            """,
+            (tenant_id, STATUS_CANCELADO, list(RELEASE_THREADS), since, suffix,
+             [STATUS_AGENDADO, STATUS_CONFIRMADO], suffix),
+            order="status_changed_at DESC", limit=1,
+        )
+        return rows[0] if rows else None
 
     def list_freed(self, tenant_ids: list[str], since: datetime, min_start: datetime) -> list[BookingRecord]:
         if not tenant_ids:

@@ -340,6 +340,18 @@ def _booking_lifecycle():
         return None
 
 
+def _released_booking_block(tenant_id: str, base_thread_id: Optional[str]) -> str:
+    """EDI-141: o horário do contato foi liberado por falta de confirmação. Falha de banco = sem bloco."""
+    try:
+        from modules.presence_confirmation.composition import build_released_booking_block
+
+        block = build_released_booking_block(tenant_id, base_thread_id)
+        return f"\n\n{block}" if block else ""
+    except Exception as e:
+        print(f" -> [RELEASED_BOOKING_FAIL] tenant_id={tenant_id} erro={e}")
+        return ""
+
+
 def _presence_settings(tenant_id: str):
     """Configuração da confirmação de presença (D1). Falha de banco = desligada."""
     try:
@@ -610,6 +622,7 @@ def institutional_node(state: AgentState, config: RunnableConfig):
     prompt_final = f"{prompt_final}\n\n{carregar_groundedness_rule()}"
     prompt_final = f"{prompt_final}\n\n{carregar_no_deferred_reply_rule()}"
     prompt_final = f"{prompt_final}\n\n{carregar_past_booking_rule()}"
+    prompt_final += _released_booking_block(tenant_id, configurable.get("base_thread_id"))
 
     log_llm_prompt("institutional_node", tenant_id, prompt_final)
     resposta_ia = llm.invoke(prompt_final)
@@ -663,6 +676,7 @@ def operational_node(state: AgentState, config: RunnableConfig):
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_groundedness_rule()}"
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_no_deferred_reply_rule()}"
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_past_booking_rule()}"
+    system_prompt_str += _released_booking_block(tenant_id, configurable.get("base_thread_id"))
     if all_active_tools:
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_integrity_rule()}"
         system_prompt_str = f"{system_prompt_str}\n\n{carregar_booking_invite_rule()}"
@@ -1082,6 +1096,7 @@ def chitchat_node(state: AgentState, config: RunnableConfig):
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_chitchat_no_knowledge_rule()}"
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_no_deferred_reply_rule()}"
     system_prompt_str = f"{system_prompt_str}\n\n{carregar_past_booking_rule()}"
+    system_prompt_str += _released_booking_block(tenant_id, configurable.get("base_thread_id"))
 
     # 2. Preserva histórico real (incluindo ToolMessages) e sanitiza sequência.
     historico_com_tools = [

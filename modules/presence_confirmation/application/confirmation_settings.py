@@ -76,8 +76,24 @@ class AppointmentConfirmationService:
             raise InvalidSettingsError(str(exc)) from exc
         if "reminders" in changes:
             updated = replace(updated, reminders=tuple(self._resolve(tenant_id, r) for r in updated.reminders))
+        if "release_template_name" in changes or "release_template_variables" in changes:
+            updated = self._resolve_release_template(tenant_id, updated, changes)
         self._settings.save(tenant_id, updated)
         return updated
+
+    def _resolve_release_template(self, tenant_id: str, settings: PresenceSettings, changes: dict) -> PresenceSettings:
+        """Mesmas regras do template de lembrete. Trocou o template sem mandar as variáveis: usa o padrão."""
+        notice = self._resolve(tenant_id, Reminder(
+            offset_minutes=0,
+            template_name=settings.release_template_name or None,
+            template_variables=tuple(changes.get("release_template_variables") or ()),
+        ))
+        return replace(
+            settings,
+            release_template_name=notice.template_name,
+            release_template_language=notice.template_language,
+            release_template_variables=notice.template_variables,
+        )
 
     def _resolve(self, tenant_id: str, reminder: Reminder) -> Reminder:
         """Template aprovado do tenant; idioma e variáveis conferidos com o template salvo."""

@@ -82,6 +82,9 @@ No detalhe do tenant, o admin vê e edita a mesma configuração e a mesma lista
 - **FR-007**: Idempotência por compare-and-set em `booking_records`.
 - **FR-008**: Os endpoints antigos `/tenants/{id}/presence-settings` são substituídos pelos novos.
 - **FR-009**: As telas seguem o i18n do web (pt-BR, en, es).
+- **FR-010**: O aviso de vaga liberada vai para quem não respondeu, quase sempre fora da janela de 24h. Sai pelo template aprovado `release_template_name` (variáveis em `release_template_variables`, mesmas chaves da FR-003). Sem template, ou se o envio falhar, vai por e-mail; sem nenhum canal, o e-mail à empresa diz que o cliente não foi avisado.
+- **FR-011**: Clique em botão de agendamento liberado por falta de confirmação responde que o horário foi cancelado e oferece outro (`presence_button_released`).
+- **FR-012**: Por 3 dias depois da liberação, a IA recebe no prompt que aquele horário foi cancelado (`released_booking_context`), até o contato marcar outro. Ela não cita agendamentos mais antigos, não pede de novo nome, telefone e e-mail já cadastrados e oferece primeiro o mesmo horário, se ainda estiver livre.
 
 ## Success Criteria
 
